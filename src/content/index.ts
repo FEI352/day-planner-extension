@@ -224,6 +224,7 @@ let current: Settings = DEFAULT_SETTINGS;
 let ballState: BallState = { side: "right", topRatio: 0.42 };
 let label = { open: "", add: "", hideSite: "", settings: "", hidden: "" };
 
+let panelOpen = false;
 let dragging = false;
 let moved = false;
 let activePointer: number | null = null;
@@ -262,6 +263,13 @@ function ensureStyles(root: ShadowRoot): void {
     style.textContent = STYLES;
     root.append(style);
   }
+}
+
+function applyBallVisibility(): void {
+  if (!wrap) return;
+  const hide = panelOpen && current.ball.hideWhenPanelOpen;
+  wrap.style.display = hide ? "none" : "";
+  if (hide) wrap.classList.remove("is-menu-open");
 }
 
 function applyPosition(): void {
@@ -515,6 +523,7 @@ async function refreshSettings(): Promise<void> {
   if (!host) mount();
   ballState = await getBallState();
   applyPosition();
+  applyBallVisibility();
   if (ball) ball.setAttribute("aria-label", label.open);
 }
 
@@ -526,10 +535,23 @@ async function boot(): Promise<void> {
   refreshLabels();
   mount();
 
+  try {
+    const state = (await chrome.runtime.sendMessage({ type: "GET_PANEL_STATE" })) as { open?: boolean } | undefined;
+    panelOpen = state?.open === true;
+    applyBallVisibility();
+  } catch {
+    /* background asleep */
+  }
+
   chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     const data = message as { type?: string } | undefined;
     if (data?.type === "OPEN_DRAWER") {
       openDrawer();
+      sendResponse({ ok: true });
+    }
+    if (data?.type === "PANEL_STATE") {
+      panelOpen = Boolean((data as { open?: boolean }).open);
+      applyBallVisibility();
       sendResponse({ ok: true });
     }
     return false;

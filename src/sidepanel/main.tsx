@@ -21,6 +21,38 @@ async function bootstrap(): Promise<void> {
   const language = langOverride === "en" || langOverride === "zh" ? langOverride : settings.language;
   applyHostTheme(dark);
 
+  const windowId = await (async () => {
+    try {
+      const win = await chrome.windows.getCurrent();
+      return win.id;
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const tell = (type: "PANEL_HEARTBEAT" | "PANEL_CLOSED"): void => {
+    try {
+      void chrome.runtime.sendMessage({ type, windowId });
+    } catch {
+      /* ignore */
+    }
+  };
+
+  tell("PANEL_HEARTBEAT");
+  const heartbeat = window.setInterval(() => {
+    if (document.visibilityState === "visible") tell("PANEL_HEARTBEAT");
+  }, 4000);
+
+  const teardown = (): void => {
+    window.clearInterval(heartbeat);
+    tell("PANEL_CLOSED");
+  };
+  window.addEventListener("pagehide", teardown);
+  window.addEventListener("beforeunload", teardown);
+  document.addEventListener("visibilitychange", () => {
+    tell(document.visibilityState === "hidden" ? "PANEL_CLOSED" : "PANEL_HEARTBEAT");
+  });
+
   mountDayPlanner(container, {
     language,
     dark,

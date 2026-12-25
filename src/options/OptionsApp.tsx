@@ -671,6 +671,16 @@ export default function OptionsApp() {
             />
           </div>
           <div className="op-toggle-row">
+            <span>{t("settings.ball.hideWhenOpen", lang)}</span>
+            <button
+              type="button"
+              className={`op-switch ${settings.ball.hideWhenPanelOpen ? "is-on" : ""}`}
+              role="switch"
+              aria-checked={settings.ball.hideWhenPanelOpen}
+              onClick={() => patchBall({ hideWhenPanelOpen: !settings.ball.hideWhenPanelOpen })}
+            />
+          </div>
+          <div className="op-toggle-row">
             <span>{t("settings.ball.hoverMenu", lang)}</span>
             <button
               type="button"

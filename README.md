@@ -40,6 +40,12 @@
 唯一的 shim 是 Harness 的两个 UI 原语（`Tooltip` / `Button`），以及 `--dsw-alias-*` 设计令牌
 （12 个变量、亮/暗两套，见 `src/dsh-port/dsw-theme.css`）。
 
+### 悬浮球与侧边栏（v0.3.2）
+
+- 侧边栏打开时，该窗口所有标签页的悬浮球自动隐藏（悬停快捷条一并隐藏），关闭后原位、原侧恢复；每个窗口独立判断。
+- 关闭判定不依赖不存在的 ：打开时记录 windowId，面板文档每 4 秒心跳，// 立即置为关闭，超过 10 秒无心跳视为已关闭（防止崩溃后永久隐藏）。
+- 设置项 **面板打开时隐藏悬浮球**（默认开）。
+
 ### 三种数据源（设置页切换）
 
 1. **本地 Markdown（默认，零配置）**
@@ -91,7 +97,7 @@
 
 ## 安装
 
-1. 在 Releases 下载 `day-planner-extension-v0.3.1.zip` 并解压；
+1. 在 Releases 下载 `day-planner-extension-v0.3.2.zip` 并解压；
 2. `chrome://extensions` → 开启开发者模式 → **加载已解压的扩展程序** → 选择解压目录；
 3. 任意网页右侧出现悬浮球：**点击**开侧边栏（不支持时自动降级为页内抽屉），**悬停**出快捷操作
    （快速新增 / 在此站点隐藏 / 设置），**拖动**可沿边缘移动并自动吸附；
@@ -122,7 +128,7 @@ npm install
 npm run typecheck   # tsc --noEmit（严格模式；移植文件带 @ts-nocheck）
 npm test            # 50 个测试：解析引擎 / 变更 / API 工具 / 设置页渲染
 npm run build       # esbuild → dist/（图标由 sharp 从 icon.svg 光栅化）
-npm run package     # day-planner-extension-v0.3.1.zip
+npm run package     # day-planner-extension-v0.3.2.zip
 ```
 
 `dist/` 本身就是可直接加载的扩展目录。

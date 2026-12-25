@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Day Planner Sidebar",
   "short_name": "Day Planner",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minimum_chrome_version": "116",
   "description": "Floating ball + side panel Day Planner: faithful standalone port of the dsh-day-planner UI, backed by local Markdown, FastNoteSync or a Day Planner API.",
   "icons": {

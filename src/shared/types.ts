@@ -96,6 +96,8 @@ export interface BallSettings {
   size: number;
   opacity: number;
   hoverMenu: boolean;
+  /** Hide the floating ball while this window's Day Planner panel is open. */
+  hideWhenPanelOpen: boolean;
   panelMode: PanelMode;
   hiddenSites: string[];
 }

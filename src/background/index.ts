@@ -1,4 +1,29 @@
 import type { PanelMode } from "../shared/types";
+import { PanelStateTracker, PANEL_TTL_MS } from "../shared/panel-visibility";
+
+const panelTracker = new PanelStateTracker(PANEL_TTL_MS);
+
+async function broadcastPanelState(windowId: number): Promise<void> {
+  const open = panelTracker.isOpen(windowId);
+  try {
+    const tabs = await chrome.tabs.query({ windowId });
+    for (const tab of tabs) {
+      if (tab.id === undefined) continue;
+      void chrome.tabs.sendMessage(tab.id, { type: "PANEL_STATE", open }).catch(() => undefined);
+    }
+  } catch {
+    /* window closed */
+  }
+}
+
+async function currentWindowIdSafe(): Promise<number | undefined> {
+  try {
+    const window = await chrome.windows.getCurrent();
+    return window.id;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * MV3 service worker.
@@ -24,7 +49,12 @@ interface ContextMessage {
   type: "GET_CONTEXT";
 }
 
-type IncomingMessage = OpenPanelMessage | OptionsMessage | ContextMessage;
+interface PanelMessage {
+  type: "PANEL_OPENED" | "PANEL_HEARTBEAT" | "PANEL_CLOSED" | "GET_PANEL_STATE";
+  windowId?: number;
+}
+
+type IncomingMessage = OpenPanelMessage | OptionsMessage | ContextMessage | PanelMessage;
 
 interface OpenPanelResponse {
   ok: boolean;
@@ -68,6 +98,11 @@ async function askTabForDrawer(tabId?: number): Promise<boolean> {
 
 async function resolveOpen(request: { windowId?: number; tabId?: number }): Promise<OpenPanelResponse> {
   if (await openSidePanel(request.windowId)) {
+    const windowId = request.windowId ?? (await currentWindowIdSafe());
+    if (windowId !== undefined) {
+      panelTracker.open(windowId);
+      await broadcastPanelState(windowId);
+    }
     return { ok: true, target: "sidepanel" };
   }
   if (await askTabForDrawer(request.tabId)) {
@@ -125,9 +160,43 @@ interface CaldavFetchMessage {
   body?: string;
 }
 
+chrome.tabs.onActivated.addListener((info) => {
+  const expired = panelTracker.sweep();
+  if (expired.includes(info.windowId)) void broadcastPanelState(info.windowId);
+  void (async () => {
+    if (info.tabId === undefined) return;
+    const open = panelTracker.isOpen(info.windowId);
+    void chrome.tabs.sendMessage(info.tabId, { type: "PANEL_STATE", open }).catch(() => undefined);
+  })();
+});
+
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
   const incoming = message as IncomingMessage | CaldavFetchMessage | undefined;
   if (!incoming || typeof incoming !== "object") return false;
+
+  if (incoming.type === "GET_PANEL_STATE" || incoming.type === "PANEL_HEARTBEAT" || incoming.type === "PANEL_OPENED" || incoming.type === "PANEL_CLOSED") {
+    void (async () => {
+      const windowId = (incoming as { windowId?: number }).windowId ?? sender.tab?.windowId ?? (await currentWindowIdSafe());
+      if (windowId === undefined) {
+        sendResponse({ open: false });
+        return;
+      }
+      if (incoming.type === "PANEL_CLOSED") {
+        panelTracker.close(windowId);
+        await broadcastPanelState(windowId);
+        sendResponse({ open: false });
+        return;
+      }
+      if (incoming.type === "GET_PANEL_STATE") {
+        sendResponse({ open: panelTracker.isOpen(windowId) });
+        return;
+      }
+      panelTracker.heartbeat(windowId);
+      if (incoming.type === "PANEL_OPENED") await broadcastPanelState(windowId);
+      sendResponse({ open: true });
+    })();
+    return true;
+  }
 
   if (incoming.type === "CALDAV_FETCH") {
     // Runs in the worker: host-permission fetch, no page CORS / preflight.

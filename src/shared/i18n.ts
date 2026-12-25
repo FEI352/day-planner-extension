@@ -94,6 +94,7 @@ const DICT: Record<string, [string, string]> = {
   "settings.ball.title": ["悬浮球", "Floating ball"],
   "settings.ball.enabled": ["在网页上显示悬浮球", "Show the floating ball on web pages"],
   "settings.ball.hoverMenu": ["悬停时显示快捷菜单", "Show the quick menu on hover"],
+  "settings.ball.hideWhenOpen": ["面板打开时隐藏悬浮球", "Hide the floating ball while the panel is open"],
   "settings.ball.size": ["悬浮球大小", "Ball size"],
   "settings.ball.opacity": ["不透明度", "Opacity"],
   "settings.ball.panelMode": ["点击后打开", "Open on click"],

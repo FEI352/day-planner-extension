@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
     size: 52,
     opacity: 0.92,
     hoverMenu: true,
+    hideWhenPanelOpen: true,
     panelMode: "sidepanel",
     hiddenSites: [],
   },
