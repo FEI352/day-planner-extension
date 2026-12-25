@@ -117,6 +117,12 @@ export interface Settings {
   fnsNotePath: string;
   /** Optional native CalDAV calendar fusion. */
   caldavEnabled: boolean;
+  /** Email used for CalDAV discovery (server address is optional). */
+  caldavEmail: string;
+  /** Optional explicit server base, e.g. https://mail.example.com */
+  caldavServerBase: string;
+  /** Resolved collection URL, persisted after discovery. */
+  caldavCollectionUrl: string;
   caldavUrl: string;
   caldavUsername: string;
   caldavPassword: string;

@@ -12,21 +12,34 @@ import {
   matchDoneKeyToEventKey,
   parseVeventMeta,
   type CaldavEvent,
-  type CaldavWindow,
   type IcsResource,
 } from "./ics";
 import {
+  discoverCalendars,
+  candidateOrigins,
+  describeCaldavError,
+  caldavHttp,
   cleanCaldavUrl,
   deleteCalendarObject,
   fetchCaldavResources,
   putCalendarObject,
   testCaldavConnection,
   type CaldavConfig,
-  type CaldavTestResult,
 } from "./client";
-
-export type { CaldavConfig, CaldavTestResult, CaldavEvent, CaldavWindow };
-export { testCaldavConnection, cleanCaldavUrl, fetchCaldavResources, putCalendarObject, deleteCalendarObject };
+export type { CaldavConfig, CaldavCalendar, CaldavDiscoveryResult } from "./client";
+export type { CaldavEvent, CaldavWindow } from "./ics";
+export type { CaldavTestResult } from "./client";
+export {
+  testCaldavConnection,
+  cleanCaldavUrl,
+  fetchCaldavResources,
+  putCalendarObject,
+  deleteCalendarObject,
+  discoverCalendars,
+  candidateOrigins,
+  describeCaldavError,
+  caldavHttp,
+};
 
 export interface CaldavWindowResult {
   ok: boolean;

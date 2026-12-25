@@ -28,7 +28,7 @@ import type {
   Settings,
   ThemeName,
 } from "../shared/types";
-import { countEventsForDate, testCaldavConnection } from "../dsh-port/caldav";
+import { countEventsForDate, discoverCalendars, testCaldavConnection } from "../dsh-port/caldav";
 import { dirFromNotePath, probeFastNoteSync } from "../dsh-port/fns-client";
 import { fnsConfigWarnings } from "../dsh-port/fns-warnings";
 import { Icon } from "../sidepanel/icons";
@@ -104,6 +104,9 @@ export default function OptionsApp() {
   const [testResult, setTestResult] = useState<ConnectionResult | null>(null);
   const [granted, setGranted] = useState(false);
   const [siteDraft, setSiteDraft] = useState("");
+  const [caldavBusy, setCaldavBusy] = useState(false);
+  const [caldavProgress, setCaldavProgress] = useState("");
+  const [caldavChoices, setCaldavChoices] = useState<Array<{ url: string; displayName: string }>>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -235,6 +238,41 @@ export default function OptionsApp() {
     }
   }, [lang, settings, today]);
 
+  const handleDiscover = useCallback(async () => {
+    setCaldavBusy(true);
+    setCaldavProgress("");
+    setTestResult(null);
+    try {
+      const result = await discoverCalendars({
+        email: settings.caldavEmail,
+        password: settings.caldavPassword,
+        serverBase: settings.caldavServerBase,
+        onAttempt: (url) => setCaldavProgress(`正在探测 ${url.replace(/^https?:\/\//, "")}…`),
+      });
+      setCaldavChoices(result.calendars);
+      if (!result.ok || !result.collectionUrl) {
+        setTestResult({ ok: false, message: result.error ?? "自动发现失败" });
+        return;
+      }
+      await patch({
+        caldavEnabled: true,
+        caldavServerBase: result.serverBase,
+        caldavCollectionUrl: result.collectionUrl,
+        caldavUrl: result.collectionUrl,
+        caldavUsername: settings.caldavEmail || settings.caldavUsername,
+        caldavCalendarName:
+          result.calendars.find((c) => c.url === result.collectionUrl)?.displayName ?? settings.caldavCalendarName,
+      });
+      setTestResult({
+        ok: true,
+        message: `已连接 · ${result.calendars.length} 个日历 · ${result.collectionUrl}`,
+      });
+    } finally {
+      setCaldavBusy(false);
+      setCaldavProgress("");
+    }
+  }, [patch, settings]);
+
   const handleCaldavTest = useCallback(async () => {
     setTesting(true);
     setTestResult(null);
@@ -242,9 +280,10 @@ export default function OptionsApp() {
       const result = await testCaldavConnection(
         {
           enabled: true,
-          url: settings.caldavUrl,
-          username: settings.caldavUsername,
+          url: settings.caldavCollectionUrl || settings.caldavUrl,
+          username: settings.caldavUsername || settings.caldavEmail,
           password: settings.caldavPassword,
+          collectionUrl: settings.caldavCollectionUrl || undefined,
           calendarName: settings.caldavCalendarName,
           reverseReconcile: true,
           reconcileAllTodos: true,
@@ -478,68 +517,116 @@ export default function OptionsApp() {
           </div>
           {settings.caldavEnabled ? (
             <div className="op-fields">
-              <TextSetting
-                id="op-caldav-url"
-                label={t("settings.caldav.url", lang)}
-                value={settings.caldavUrl}
-                placeholder="https://calendar.example.com/dav/calendars/user/default/"
-                onChange={(value) => void patch({ caldavUrl: value })}
-              />
+              <p className="op-hint">{t("settings.caldav.simpleHint", lang)}</p>
               <div className="op-field-row">
                 <TextSetting
-                  id="op-caldav-user"
-                  label={t("settings.caldav.username", lang)}
-                  value={settings.caldavUsername}
-                  placeholder="user@example.com"
-                  onChange={(value) => void patch({ caldavUsername: value })}
+                  id="op-caldav-email"
+                  label={t("settings.caldav.email", lang)}
+                  value={settings.caldavEmail}
+                  placeholder="you@example.com"
+                  onChange={(value) => void patch({ caldavEmail: value, caldavUsername: value })}
                 />
                 <TextSetting
                   id="op-caldav-pass"
                   label={t("settings.caldav.password", lang)}
                   value={settings.caldavPassword}
-                  placeholder="app password"
+                  placeholder={t("settings.caldav.passwordHint", lang)}
                   type="password"
-                  onChange={(value) => void patch({ caldavPassword: value })}
+                  onChange={(value) => void patch({ caldavPassword: value, caldavCollectionUrl: "" })}
                 />
               </div>
-              <TextSetting
-                id="op-caldav-cal"
-                label={t("settings.caldav.calendarName", lang)}
-                value={settings.caldavCalendarName}
-                placeholder="default"
-                onChange={(value) => void patch({ caldavCalendarName: value })}
-              />
-              <div className="op-toggle-row">
-                <span>{t("settings.caldav.reverseReconcile", lang)}</span>
-                <button
-                  type="button"
-                  className={`op-switch ${settings.caldavReverseReconcile ? "is-on" : ""}`}
-                  role="switch"
-                  aria-checked={settings.caldavReverseReconcile}
-                  onClick={() => void patch({ caldavReverseReconcile: !settings.caldavReverseReconcile })}
-                />
-              </div>
-              <div className="op-toggle-row">
-                <span>{t("settings.caldav.reconcileAll", lang)}</span>
-                <button
-                  type="button"
-                  className={`op-switch ${settings.caldavReconcileAllTodos ? "is-on" : ""}`}
-                  role="switch"
-                  aria-checked={settings.caldavReconcileAllTodos}
-                  onClick={() => void patch({ caldavReconcileAllTodos: !settings.caldavReconcileAllTodos })}
-                />
-              </div>
-              <p className="op-hint">{t("settings.caldav.hint", lang)}</p>
               <div className="op-actions">
-                <button type="button" className="op-btn" onClick={() => void handleGrant()}>
-                  <Icon name="external" size={13} />
-                  {granted ? t("settings.connOk", lang) : t("action.grant", lang)}
-                </button>
-                <button type="button" className="op-btn" onClick={() => void handleCaldavTest()} disabled={testing}>
+                <button type="button" className="op-btn is-primary" onClick={() => void handleDiscover()} disabled={caldavBusy}>
                   <Icon name="refresh" size={13} />
-                  {testing ? t("settings.testing", lang) : t("settings.caldav.test", lang)}
+                  {caldavBusy ? t("settings.caldav.discovering", lang) : t("settings.caldav.discover", lang)}
                 </button>
+                {settings.caldavCollectionUrl ? (
+                  <button
+                    type="button"
+                    className="op-btn"
+                    onClick={() => void patch({ caldavCollectionUrl: "", caldavUrl: "" })}
+                  >
+                    {t("settings.caldav.forget", lang)}
+                  </button>
+                ) : null}
               </div>
+              {caldavProgress ? <p className="op-hint">{caldavProgress}</p> : null}
+              {settings.caldavCollectionUrl ? (
+                <p className="op-hint is-ok-text">
+                  {t("settings.caldav.remembered", lang).replace("{url}", settings.caldavCollectionUrl)}
+                </p>
+              ) : null}
+              {caldavChoices.length > 0 ? (
+                <div className="op-field">
+                  <label htmlFor="op-caldav-choice">{t("settings.caldav.choose", lang)}</label>
+                  <select
+                    id="op-caldav-choice"
+                    className="op-input"
+                    value={settings.caldavCollectionUrl}
+                    onChange={(event) => {
+                      const url = event.target.value;
+                      const chosen = caldavChoices.find((c) => c.url === url);
+                      void patch({ caldavCollectionUrl: url, caldavUrl: url, caldavCalendarName: chosen?.displayName ?? "" });
+                    }}
+                  >
+                    {caldavChoices.map((c) => (
+                      <option key={c.url} value={c.url}>
+                        {c.displayName || c.url} — {c.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+              <details className="op-advanced">
+                <summary>{t("settings.caldav.advanced", lang)}</summary>
+                <div className="op-fields">
+                  <TextSetting
+                    id="op-caldav-server"
+                    label={t("settings.caldav.serverOptional", lang)}
+                    value={settings.caldavServerBase}
+                    placeholder="https://mail.example.com"
+                    onChange={(value) => void patch({ caldavServerBase: value })}
+                  />
+                  <TextSetting
+                    id="op-caldav-url"
+                    label={t("settings.caldav.manualUrl", lang)}
+                    value={settings.caldavCollectionUrl}
+                    placeholder="https://mail.example.com/dav/cal/user/default/"
+                    onChange={(value) => void patch({ caldavCollectionUrl: value, caldavUrl: value })}
+                  />
+                  <div className="op-toggle-row">
+                    <span>{t("settings.caldav.reverseReconcile", lang)}</span>
+                    <button
+                      type="button"
+                      className={`op-switch ${settings.caldavReverseReconcile ? "is-on" : ""}`}
+                      role="switch"
+                      aria-checked={settings.caldavReverseReconcile}
+                      onClick={() => void patch({ caldavReverseReconcile: !settings.caldavReverseReconcile })}
+                    />
+                  </div>
+                  <div className="op-toggle-row">
+                    <span>{t("settings.caldav.reconcileAll", lang)}</span>
+                    <button
+                      type="button"
+                      className={`op-switch ${settings.caldavReconcileAllTodos ? "is-on" : ""}`}
+                      role="switch"
+                      aria-checked={settings.caldavReconcileAllTodos}
+                      onClick={() => void patch({ caldavReconcileAllTodos: !settings.caldavReconcileAllTodos })}
+                    />
+                  </div>
+                  <p className="op-hint">{t("settings.caldav.hint", lang)}</p>
+                  <div className="op-actions">
+                    <button type="button" className="op-btn" onClick={() => void handleGrant()}>
+                      <Icon name="external" size={13} />
+                      {granted ? t("settings.connOk", lang) : t("action.grant", lang)}
+                    </button>
+                    <button type="button" className="op-btn" onClick={() => void handleCaldavTest()} disabled={testing}>
+                      <Icon name="refresh" size={13} />
+                      {testing ? t("settings.testing", lang) : t("settings.caldav.test", lang)}
+                    </button>
+                  </div>
+                </div>
+              </details>
             </div>
           ) : null}
 

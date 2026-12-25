@@ -627,3 +627,17 @@ input[type="radio"] {
   margin: 12px 0 6px;
   background: var(--line);
 }
+
+.op-advanced {
+  margin-top: 8px;
+  border-top: 1px dashed var(--line);
+  padding-top: 6px;
+}
+.op-advanced > summary {
+  cursor: pointer;
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+.op-hint.is-ok-text { color: #047857; }
+:root[data-theme="dark"] .op-hint.is-ok-text { color: #34d399; }

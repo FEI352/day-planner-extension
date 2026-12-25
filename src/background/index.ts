@@ -117,9 +117,36 @@ chrome.commands.onCommand.addListener((command) => {
   })();
 });
 
+interface CaldavFetchMessage {
+  type: "CALDAV_FETCH";
+  url: string;
+  method: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
-  const incoming = message as IncomingMessage | undefined;
+  const incoming = message as IncomingMessage | CaldavFetchMessage | undefined;
   if (!incoming || typeof incoming !== "object") return false;
+
+  if (incoming.type === "CALDAV_FETCH") {
+    // Runs in the worker: host-permission fetch, no page CORS / preflight.
+    void (async () => {
+      try {
+        const response = await fetch(incoming.url, {
+          method: incoming.method,
+          headers: incoming.headers,
+          body: incoming.body,
+          redirect: "follow",
+        });
+        const text = await response.text();
+        sendResponse({ ok: true, status: response.status, text, url: response.url });
+      } catch (error) {
+        sendResponse({ ok: false, error: String((error as Error)?.message ?? error) });
+      }
+    })();
+    return true;
+  }
 
   if (incoming.type === "OPEN_SIDE_PANEL") {
     void (async () => {

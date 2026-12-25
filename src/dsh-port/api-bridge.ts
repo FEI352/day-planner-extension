@@ -143,12 +143,13 @@ function notePathOf(settings: Settings, date: string): string {
 function caldavConfigOf(settings: Settings): CaldavConfig {
   return {
     enabled: settings.caldavEnabled,
-    url: cleanCaldavUrl(settings.caldavUrl),
-    username: settings.caldavUsername,
+    url: cleanCaldavUrl(settings.caldavCollectionUrl || settings.caldavUrl),
+    username: settings.caldavUsername || settings.caldavEmail,
     password: settings.caldavPassword,
     calendarName: settings.caldavCalendarName,
     reverseReconcile: settings.caldavReverseReconcile,
     reconcileAllTodos: settings.caldavReconcileAllTodos,
+    collectionUrl: cleanCaldavUrl(settings.caldavCollectionUrl) || undefined,
   };
 }
 
@@ -390,7 +391,10 @@ export function installApiBridge(): BridgeHandle {
         caldav: {
           enabled: settings.caldavEnabled,
           url: settings.caldavUrl,
-          username: settings.caldavUsername,
+          username: settings.caldavUsername || settings.caldavEmail,
+          email: settings.caldavEmail,
+          serverBase: settings.caldavServerBase,
+          collectionUrl: settings.caldavCollectionUrl,
           calendarName: settings.caldavCalendarName,
           reverseReconcile: settings.caldavReverseReconcile,
           reconcileAllTodos: settings.caldavReconcileAllTodos,
@@ -432,6 +436,12 @@ export function installApiBridge(): BridgeHandle {
       if (typeof caldavIn.enabled === "boolean") caldavPatch.caldavEnabled = caldavIn.enabled;
       if (typeof caldavIn.url === "string") caldavPatch.caldavUrl = cleanCaldavUrl(caldavIn.url);
       if (typeof caldavIn.username === "string") caldavPatch.caldavUsername = caldavIn.username.trim();
+      if (typeof caldavIn.email === "string") {
+        caldavPatch.caldavEmail = caldavIn.email.trim();
+        if (!caldavPatch.caldavUsername && caldavIn.email.trim()) caldavPatch.caldavUsername = caldavIn.email.trim();
+      }
+      if (typeof caldavIn.serverBase === "string") caldavPatch.caldavServerBase = caldavIn.serverBase.trim();
+      if (typeof caldavIn.collectionUrl === "string") caldavPatch.caldavCollectionUrl = caldavIn.collectionUrl.trim();
       if (typeof caldavIn.calendarName === "string") caldavPatch.caldavCalendarName = caldavIn.calendarName.trim();
       if (typeof caldavIn.reverseReconcile === "boolean") caldavPatch.caldavReverseReconcile = caldavIn.reverseReconcile;
       if (typeof caldavIn.reconcileAllTodos === "boolean") caldavPatch.caldavReconcileAllTodos = caldavIn.reconcileAllTodos;
