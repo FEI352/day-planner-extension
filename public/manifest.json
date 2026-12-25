@@ -2,9 +2,9 @@
   "manifest_version": 3,
   "name": "Day Planner Sidebar",
   "short_name": "Day Planner",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minimum_chrome_version": "116",
-  "description": "Floating ball + side panel Day Planner: local Markdown, Day Planner API or FastNoteSync, using Obsidian Day Planner syntax.",
+  "description": "Floating ball + side panel Day Planner: faithful standalone port of the dsh-day-planner UI, backed by local Markdown, FastNoteSync or a Day Planner API.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -31,20 +31,40 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["sidePanel", "storage", "activeTab"],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["sidepanel.html", "assets/*", "styles/*", "icons/*"],
-      "matches": ["http://*/*", "https://*/*"]
+      "resources": [
+        "sidepanel.html",
+        "assets/*",
+        "styles/*",
+        "icons/*"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
     }
   ],
   "commands": {

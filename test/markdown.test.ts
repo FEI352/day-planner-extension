@@ -247,6 +247,6 @@ describe("helpers", () => {
     const plan = parseDayPlan(buildStarterPlan("2026-12-25"), "2026-12-25");
     expect(plan.tasks.length).toBeGreaterThanOrEqual(6);
     expect(plan.stats.total).toBeGreaterThanOrEqual(7);
-    expect(plan.sections).toEqual(["今日安排", "备注"]);
+    expect(plan.sections).toEqual(["Day Planner", "备注"]);
   });
 });

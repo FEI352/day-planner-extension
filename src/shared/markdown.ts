@@ -688,22 +688,21 @@ export function positionFromAnchor(
   return clampBallPosition({ x, y }, viewport, size, margin);
 }
 
-/** Sample plan shipped with the local demo source, so a fresh install is usable. */
+/** Sample daily note in the real Day Planner block format. */
 export function buildStarterPlan(date: string): string {
   return [
-    "## 今日安排",
-    "- [ ] 09:00 整理桌面的待办清单 <sup>15m</sup>",
+    "## Day Planner",
+    "- [ ] 09:00 整理桌面并过一遍今天的清单 <sup>15m</sup>",
     "- [/] 09:30 撰写项目周报提纲 <sup>45m</sup>",
+    "  - [ ] 收集本周数据",
+    "  - [ ] 列出三个要点",
     "- [<] 14:00 - 15:00 团队同步会议 <sup>60m</sup>",
     "- [ ] 16:00 回复待处理的邮件 <sup>20m</sup>",
-    "  - [ ] 先处理客户来信",
-    "  - [ ] 再归档订阅邮件",
-    "- [x] 17:30 复盘今天的学习笔记 <sub>25m</sub>",
-    "- [ ] 20:00 阅读 30 分钟并整理卡片 #study ^reading",
+    "- [x] 17:30 DONE 复盘今天的学习笔记 <sub>25m</sub>",
+    "- [ ] 20:00 阅读 30 分钟 #study ^reading",
     "",
     "## 备注",
-    `- 这是一份本地演示数据，日期 ${date}。`,
-    "- 打开设置可以切换到 Day Planner API 或 FastNoteSync 数据源。",
+    `- 本地演示数据：${date}（可在设置页替换为 FastNoteSync 或 Day Planner API）`,
     "",
   ].join("\n");
 }

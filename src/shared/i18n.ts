@@ -113,8 +113,8 @@ const DICT: Record<string, [string, string]> = {
   ],
   "settings.about": ["关于", "About"],
   "settings.aboutBody": [
-    "Day Planner 是一个独立的 MV3 扩展：网页边缘的悬浮球点击后打开侧边栏，用 Obsidian Day Planner 语法读写日程。",
-    "Day Planner is a standalone MV3 extension: click the edge floating ball to open a side panel that reads and writes plans using Obsidian Day Planner syntax.",
+    "Day Planner 是 dsh-day-planner 面板的原样 MV3 移植：悬浮球打开侧边栏或页内抽屉，里面运行原版 Axis / 清单 / 迷你日历 / 内联编辑界面。",
+    "Day Planner is a faithful MV3 port of the dsh-day-planner panel: the floating ball opens a side panel or in-page drawer that runs the original Axis / List / mini-calendar / inline-edit UI.",
   ],
   "settings.version": ["版本", "Version"],
   "stats.today": ["今日进度", "Today"],

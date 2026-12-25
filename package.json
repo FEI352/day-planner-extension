@@ -1,8 +1,8 @@
 {
   "name": "day-planner-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Standalone MV3 browser extension featuring an Immersive Translate-style draggable floating ball that opens a Day Planner side panel.",
+  "description": "Faithful standalone MV3 port of the dsh-day-planner panel: real Axis/List UI, floating ball, and local / FastNoteSync / Day Planner API backends.",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "chroma-js": "^2.6.0"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.304",
@@ -26,6 +27,7 @@
     "jsdom": "^25.0.1",
     "sharp": "^0.33.5",
     "typescript": "^5.7.3",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "@types/chroma-js": "^2.4.4"
   }
 }

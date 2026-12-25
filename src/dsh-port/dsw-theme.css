@@ -1,0 +1,92 @@
+/*
+ * Harness design tokens consumed by the ported Day Planner client
+ * (12 `--dsw-alias-*` properties, 177 usages).
+ *
+ * Values mirror the Harness web shell: crisp neutral light surface
+ * (#ffffff base / #f8fafc layer-1 / #1f2328 label) and the dark shell
+ * (#141619 / #181a1f base, #e5e7eb label). The ported UI also keys 700
+ * dark-mode rules off `body[data-ds-dark-theme]`, which the host toggles.
+ */
+
+:root,
+body {
+  color-scheme: light;
+
+  --dsw-alias-label-primary: #1f2328;
+  --dsw-alias-label-secondary: #5c6672;
+  --dsw-alias-label-tertiary: #8b949e;
+
+  --dsw-alias-bg-base: #ffffff;
+  --dsw-alias-bg-layer-1: #f8fafc;
+  --dsw-alias-bg-layer-2: #f1f4f7;
+  --dsw-alias-bg-overlay: rgba(15, 23, 42, 0.32);
+
+  --dsw-alias-border-l1: #e6e8eb;
+  --dsw-alias-border-l2: #d8dce0;
+
+  --dsw-alias-interactive-bg-hover: rgba(15, 23, 42, 0.05);
+  --dsw-alias-interactive-bg-active: rgba(15, 23, 42, 0.09);
+
+  --dsw-alias-state-error-primary: #d1242f;
+
+  --dsw-font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+body[data-ds-dark-theme] {
+  color-scheme: dark;
+
+  --dsw-alias-label-primary: #e5e7eb;
+  --dsw-alias-label-secondary: #a8b0ba;
+  --dsw-alias-label-tertiary: #7d8794;
+
+  --dsw-alias-bg-base: #141619;
+  --dsw-alias-bg-layer-1: #181a1f;
+  --dsw-alias-bg-layer-2: #1f2328;
+  --dsw-alias-bg-overlay: rgba(0, 0, 0, 0.52);
+
+  --dsw-alias-border-l1: #262b31;
+  --dsw-alias-border-l2: #333a42;
+
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.06);
+  --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.1);
+
+  --dsw-alias-state-error-primary: #ff6b6b;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+}
+
+#root {
+  height: 100%;
+  min-height: 0;
+}
+
+/* The ported client owns the whole panel; never let the host add chrome. */
+.dp-shell-host {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

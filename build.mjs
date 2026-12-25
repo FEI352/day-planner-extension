@@ -15,7 +15,7 @@ const REQUIRED = [
   "options.html",
   "assets/sidepanel.js",
   "assets/options.js",
-  "styles/sidepanel.css",
+  "styles/dsw-theme.css",
   "styles/options.css",
   "icons/icon.svg",
   ...ICON_SIZES.map((size) => `icons/icon-${size}.png`),
@@ -50,6 +50,9 @@ async function bundle() {
     target: ["chrome116"],
     jsx: "automatic",
     logLevel: "warning",
+    alias: {
+      "@deepseek-ai/dsh-client-ui-primitives/client": path.join(root, "src/dsh-port/ui-primitives-shim.tsx"),
+    },
     define: { "process.env.NODE_ENV": '"production"' },
   };
 
@@ -88,7 +91,7 @@ async function copyStatic() {
   for (const page of ["sidepanel.html", "options.html"]) {
     await cp(path.join(root, page), path.join(dist, page));
   }
-  await cp(path.join(root, "src/sidepanel/styles.css"), path.join(dist, "styles/sidepanel.css"));
+  await cp(path.join(root, "src/dsh-port/dsw-theme.css"), path.join(dist, "styles/dsw-theme.css"));
   await cp(path.join(root, "src/options/styles.css"), path.join(dist, "styles/options.css"));
 }
 
