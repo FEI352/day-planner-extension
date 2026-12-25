@@ -132,6 +132,10 @@ export interface Settings {
   caldavReverseReconcile: boolean;
   caldavReconcileAllTodos: boolean;
   ball: BallSettings;
+  /** Vault snapshot of the non-secret settings. */
+  backupEnabled: boolean;
+  backupPath: string;
+  backupIncludeToken: boolean;
   hideDone: boolean;
   /** 0 disables the timer. */
   autoRefreshSeconds: number;

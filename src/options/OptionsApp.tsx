@@ -10,6 +10,7 @@ import { t } from "../shared/i18n";
 import { buildStarterPlan, nowLocalParts } from "../shared/markdown";
 import {
   DEFAULT_SETTINGS,
+  previewImportBundle,
   deleteLocalNote,
   exportLocalNotes,
   getSettings,
@@ -20,6 +21,9 @@ import {
   removeHiddenSite,
   saveLocalNote,
   saveSettings,
+  getSettingsSavedAt,
+  exportSettingsBundle,
+  importSettingsBundle,
 } from "../shared/storage";
 import type {
   ConnectionResult,
@@ -108,6 +112,12 @@ export default function OptionsApp() {
   const [caldavBusy, setCaldavBusy] = useState(false);
   const [caldavProgress, setCaldavProgress] = useState("");
   const [caldavChoices, setCaldavChoices] = useState<Array<{ url: string; displayName: string }>>([]);
+  const [includeSecrets, setIncludeSecrets] = useState(false);
+  const [importPayload, setImportPayload] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<{ keys: string[]; notes: number } | null>(null);
+  const [pasteText, setPasteText] = useState("");
+  const [firstRunHint, setFirstRunHint] = useState(false);
+  const importRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -131,13 +141,10 @@ export default function OptionsApp() {
     }, 2600);
   }, []);
 
-  const patch = useCallback(
-    async (partial: Partial<Settings>) => {
-      const next = await saveSettings(partial);
-      setSettings(next);
-    },
-    [],
-  );
+  const patch = useCallback(async (partial: Partial<Settings>) => {
+    const next = await saveSettings(partial);
+    setSettings(next);
+  }, []);
 
   const patchBall = useCallback(
     (partial: Partial<Settings["ball"]>) => {
@@ -157,6 +164,8 @@ export default function OptionsApp() {
     void (async () => {
       const loaded = await getSettings();
       setSettings(loaded);
+      const savedAt = await getSettingsSavedAt();
+      if (savedAt === 0) setFirstRunHint(true);
       await refreshDates();
     })();
   }, [refreshDates]);
@@ -210,6 +219,52 @@ export default function OptionsApp() {
     () => formatNotePath(settings.fnsNotePath, selectedDate),
     [settings.fnsNotePath, selectedDate],
   );
+
+  const handleExportConfig = useCallback(async () => {
+    const payload = await exportSettingsBundle({ includeSecrets });
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `day-planner-config-${stamp}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    showToast(t("settings.migrate.exported", lang));
+  }, [includeSecrets, lang, showToast]);
+
+  const prepareImport = useCallback(
+    (text: string) => {
+      try {
+        const preview = previewImportBundle(text);
+        setImportPayload(text);
+        setImportPreview({ keys: preview.settingsKeys, notes: preview.notes });
+      } catch (error) {
+        setImportPayload(null);
+        setImportPreview(null);
+        showToast(errorMessage(error));
+      }
+    },
+    [showToast],
+  );
+
+  const applyImport = useCallback(async () => {
+    if (!importPayload) return;
+    try {
+      const result = await importSettingsBundle(importPayload);
+      const next = await getSettings();
+      setSettings(next);
+      await refreshDates();
+      setImportPayload(null);
+      setImportPreview(null);
+      setPasteText("");
+      setFirstRunHint(false);
+      showToast(`${t("settings.migrate.imported", lang)} · ${result.notes}`);
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }, [importPayload, lang, refreshDates, showToast]);
 
   const handleTest = useCallback(async () => {
     setTesting(true);
@@ -359,6 +414,14 @@ export default function OptionsApp() {
     async (file: File) => {
       try {
         const text = await file.text();
+        const bundle = await importSettingsBundle(text).catch(() => null);
+        if (bundle) {
+          const next = await getSettings();
+          setSettings(next);
+          await refreshDates();
+          showToast(`${t("action.import", lang)} · ${bundle.notes}`);
+          return;
+        }
         const count = await importLocalNotes(text);
         await refreshDates();
         showToast(`${t("action.import", lang)} · ${count}`);
@@ -402,6 +465,89 @@ export default function OptionsApp() {
       </header>
 
       <main className="op-main">
+        <section className="op-card">
+          <h2 className="op-card-title">
+            <Icon name="download" size={14} />
+            {t("settings.migrate.title", lang)}
+          </h2>
+          <p className="op-hint">{t("settings.migrate.hint", lang)}</p>
+          {firstRunHint ? (
+            <div className="op-note">
+              <span>{t("settings.migrate.firstRun", lang)}</span>
+              <button type="button" className="op-btn is-ghost" onClick={() => setFirstRunHint(false)}>
+                {t("action.cancel", lang)}
+              </button>
+            </div>
+          ) : null}
+          <div className="op-actions">
+            <button type="button" className="op-btn is-primary" onClick={() => void handleExportConfig()}>
+              <Icon name="download" size={13} />
+              {t("settings.migrate.export", lang)}
+            </button>
+            <button type="button" className="op-btn" onClick={() => importRef.current?.click()}>
+              <Icon name="upload" size={13} />
+              {t("settings.migrate.import", lang)}
+            </button>
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void file.text().then(prepareImport);
+                event.target.value = "";
+              }}
+            />
+          </div>
+          <div className="op-toggle-row">
+            <span>{t("settings.migrate.includeSecrets", lang)}</span>
+            <button
+              type="button"
+              className={`op-switch ${includeSecrets ? "is-on" : ""}`}
+              role="switch"
+              aria-checked={includeSecrets}
+              onClick={() => setIncludeSecrets((v) => !v)}
+            />
+          </div>
+          <p className="op-hint is-warn">{t("settings.migrate.secretsWarning", lang)}</p>
+          <div className="op-field">
+            <label htmlFor="op-import-paste">{t("settings.migrate.paste", lang)}</label>
+            <textarea
+              id="op-import-paste"
+              className="op-textarea"
+              style={{ minHeight: 64 }}
+              value={pasteText}
+              onChange={(event) => setPasteText(event.target.value)}
+              placeholder='{"version":1,...}'
+              spellCheck={false}
+            />
+          </div>
+          <div className="op-actions">
+            <button type="button" className="op-btn" onClick={() => prepareImport(pasteText)} disabled={!pasteText.trim()}>
+              {t("settings.migrate.validate", lang)}
+            </button>
+          </div>
+          {importPreview ? (
+            <div className="op-note is-ok">
+              <div>{t("settings.migrate.preview", lang).replace("{n}", String(importPreview.keys.length))}</div>
+              <div className="op-hint" style={{ marginTop: 4 }}>
+                {importPreview.keys.slice(0, 8).join(" · ")}
+                {importPreview.keys.length > 8 ? " …" : ""}
+                {importPreview.notes > 0 ? ` · ${importPreview.notes} notes` : ""}
+              </div>
+              <div className="op-actions">
+                <button type="button" className="op-btn is-primary" onClick={() => void applyImport()}>
+                  {t("settings.migrate.confirm", lang)}
+                </button>
+                <button type="button" className="op-btn" onClick={() => { setImportPayload(null); setImportPreview(null); }}>
+                  {t("action.cancel", lang)}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </section>
+
         <section className="op-card">
           <h2 className="op-card-title">
             <Icon name="settings" size={14} />

@@ -95,6 +95,25 @@
 
 ![同步失败提示](docs/screenshot-sync-error.png)
 
+### 升级与配置迁移（v0.3.5）
+
+Chrome 按**扩展 ID** 隔离 `chrome.storage.local`；解压版扩展的 ID 由**加载目录**推导，除非 manifest 里带 `key`。所以：
+
+- **同一目录覆盖升级 → 自动继承**：把新构建解压覆盖到旧目录，点「重新加载」，配置原样保留。
+- **每次换目录 → 会被当成新扩展**（旧数据仍在旧 ID 下，不是被清空）。
+- 从 v0.3.5 起 manifest 内置固定 `key`，**ID 与目录无关**：`ninbhkhmaolpdfndbbfaipekfnhmbljh`，任何目录加载都是同一身份、同一份存储。
+  - 该 key 由 RSA 2048 公钥（SPKI DER，base64）生成；**换掉 key 等于换身份，存储会再次“清空”**，请勿修改。
+  - 重新生成方式：`openssl genrsa -out k.pem 2048 && openssl rsa -in k.pem -pubout -outform DER | base64 -w0`，把输出填入 `public/manifest.json` 的 `key`；ID = SHA-256(公钥 DER) 前 16 字节按 a–p 映射。
+- **设置页顶部「配置迁移」**：导出为 `day-planner-config-YYYYMMDD-HHmm.json`（默认不含令牌/密码，可勾选包含），导入支持文件与粘贴，校验版本后**合并**而非整体替换。
+
+### 已经丢了配置怎么办
+
+旧值仍在**旧 ID** 名下。任选其一：
+
+1. 把任意版本解压回**旧目录**并加载 → 打开设置页 →「导出配置」→ 卸载该条目 → 用 v0.3.5 从新目录加载 →「导入配置」。
+2. 若旧条目还在 `chrome://extensions`，先不要移除：在同一路径加载一次旧构建，导出后再删旧条目。
+3. 在新构建里直接填回 FastNoteSync 地址/令牌与 CalDAV 邮箱/密码（其余默认值可接受），之后用固定 key 的版本就不会再丢。
+
 ## 安装
 
 1. 在 Releases 下载 `day-planner-extension-v0.3.3.zip` 并解压；

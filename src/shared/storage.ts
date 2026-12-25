@@ -44,6 +44,9 @@ export const DEFAULT_SETTINGS: Settings = {
   caldavCalendarName: "",
   caldavReverseReconcile: true,
   caldavReconcileAllTodos: true,
+  backupEnabled: true,
+  backupPath: "notes/.day-planner/settings.json",
+  backupIncludeToken: false,
   hideDone: false,
   autoRefreshSeconds: 60,
 };
@@ -131,15 +134,36 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
   return Math.min(Math.max(parsed, min), max);
 }
 
+const SETTINGS_INIT_KEY = "dayPlanner.settings.initialised";
+const SETTINGS_SAVED_AT_KEY = "dayPlanner.settings.savedAt";
+
+/**
+ * Read-time defaults only: an existing object is never rewritten, and the
+ * "initialised" flag means a first render can never overwrite user data with
+ * DEFAULT_SETTINGS.
+ */
 export async function getSettings(): Promise<Settings> {
   const raw = await readRaw<Partial<Settings> | null>(SETTINGS_KEY, null);
+  if (raw === null) {
+    await writeRaw(SETTINGS_INIT_KEY, true);
+    return mergeSettings(null);
+  }
   return mergeSettings(raw);
+}
+
+export async function isStorageInitialised(): Promise<boolean> {
+  return (await readRaw<boolean>(SETTINGS_INIT_KEY, false)) === true;
+}
+
+export async function getSettingsSavedAt(): Promise<number> {
+  return (await readRaw<number>(SETTINGS_SAVED_AT_KEY, 0)) ?? 0;
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
   const current = await getSettings();
   const next = mergeSettings({ ...current, ...patch, ball: { ...current.ball, ...(patch.ball ?? {}) } });
   await writeRaw(SETTINGS_KEY, next);
+  await writeRaw(SETTINGS_SAVED_AT_KEY, Date.now());
   return next;
 }
 
@@ -266,4 +290,85 @@ export async function importLocalNotes(payload: string): Promise<number> {
     imported += 1;
   }
   return imported;
+}
+
+export interface SettingsBundle {
+  version: 1;
+  exportedAt: string;
+  settings: Settings;
+  prefs: Record<string, unknown>;
+  notes: Record<string, string>;
+  ballState: BallState | null;
+}
+
+export async function exportSettingsBundle(options: { includeSecrets?: boolean } = {}): Promise<string> {
+  const settings = await getSettings();
+  const exportedSettings: Settings = { ...settings };
+  if (!options.includeSecrets) {
+    exportedSettings.fnsToken = "";
+    exportedSettings.caldavPassword = "";
+    exportedSettings.apiToken = "";
+  }
+  const prefs = await readRaw<Record<string, unknown>>("dayPlanner.prefs.v1", {});
+  const dates = await listLocalNoteDates();
+  const notes: Record<string, string> = {};
+  for (const date of dates) notes[date] = (await readRaw<string>(noteKey(date), "")) ?? "";
+  const bundle: SettingsBundle = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings: exportedSettings,
+    prefs,
+    notes,
+    ballState: await readRaw<BallState | null>(BALL_KEY, null),
+  };
+  return JSON.stringify(bundle, null, 2);
+}
+
+export interface ImportPreview {
+  version: number;
+  settingsKeys: string[];
+  notes: number;
+  hasPrefs: boolean;
+  hasBallState: boolean;
+}
+
+/** Validate a bundle and list what an import would change (no writes). */
+export function previewImportBundle(payload: string): ImportPreview {
+  const parsed = JSON.parse(payload) as Partial<SettingsBundle>;
+  if (!parsed || typeof parsed !== "object") throw new Error("配置文件无法解析");
+  if (parsed.version !== 1) throw new Error(`不支持的配置版本：${String(parsed.version ?? "未知")}`);
+  const incoming = (parsed.settings ?? {}) as Record<string, unknown>;
+  return {
+    version: 1,
+    settingsKeys: Object.keys(incoming).filter((key) => incoming[key] !== undefined),
+    notes: Object.keys(parsed.notes ?? {}).filter(isValidDate).length,
+    hasPrefs: Boolean(parsed.prefs && Object.keys(parsed.prefs).length > 0),
+    hasBallState: Boolean(parsed.ballState),
+  };
+}
+
+/** Merge a bundle: only keys present in the file are applied, everything else stays. */
+export async function importSettingsBundle(payload: string): Promise<{ notes: number; settings: boolean }> {
+  const parsed = JSON.parse(payload) as Partial<SettingsBundle>;
+  if (!parsed || typeof parsed !== "object") throw new Error("配置文件无法解析");
+  if (parsed.version !== 1) throw new Error(`不支持的配置版本：${String(parsed.version ?? "未知")}`);
+  let settingsApplied = false;
+  if (parsed.settings && typeof parsed.settings === "object") {
+    await saveSettings(parsed.settings);
+    settingsApplied = true;
+  }
+  if (parsed.prefs && typeof parsed.prefs === "object") {
+    const existing = await readRaw<Record<string, unknown>>("dayPlanner.prefs.v1", {});
+    await writeRaw("dayPlanner.prefs.v1", { ...existing, ...parsed.prefs });
+  }
+  if (parsed.ballState && typeof parsed.ballState === "object") {
+    await saveBallState(parsed.ballState);
+  }
+  let imported = 0;
+  for (const [date, content] of Object.entries(parsed.notes ?? {})) {
+    if (!isValidDate(date) || typeof content !== "string") continue;
+    await saveLocalNote(date, content);
+    imported += 1;
+  }
+  return { notes: imported, settings: settingsApplied };
 }
