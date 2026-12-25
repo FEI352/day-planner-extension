@@ -155,3 +155,48 @@ body {
   background: #78350f;
   color: #fef3c7;
 }
+
+/* Secret inputs: reveal toggle (transient, keyboard reachable). */
+.dp-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.dp-secret > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dp-secret-toggle {
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l1, #e6e8eb);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #5c6672);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.dp-secret-toggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.05));
+  color: var(--dsw-alias-label-primary, #1f2328);
+}
+
+.dp-secret-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary, #1f2328);
+  outline-offset: 1px;
+  border-color: var(--dsw-alias-label-primary, #1f2328);
+}
+
+.dp-secret-toggle[aria-pressed="true"] {
+  color: var(--dsw-alias-label-primary, #1f2328);
+  border-color: var(--dsw-alias-border-l2, #d8dce0);
+}

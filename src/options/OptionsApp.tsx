@@ -30,6 +30,7 @@ import type {
 } from "../shared/types";
 import { countEventsForDate, discoverCalendars, testCaldavConnection } from "../dsh-port/caldav";
 import { dirFromNotePath, probeFastNoteSync } from "../dsh-port/fns-client";
+import { SecretField } from "../dsh-port/secret-input";
 import { fnsConfigWarnings } from "../dsh-port/fns-warnings";
 import { Icon } from "../sidepanel/icons";
 import pkg from "../../package.json";
@@ -468,12 +469,11 @@ export default function OptionsApp() {
                 type="url"
                 onChange={(value) => void patch({ fnsFallbackUrl: value })}
               />
-              <TextSetting
+              <SecretField
                 id="op-fns-token"
                 label={t("settings.fnsToken", lang)}
                 value={settings.fnsToken}
                 placeholder="API token"
-                type="password"
                 onChange={(value) => void patch({ fnsToken: value })}
               />
               <div className="op-field-row">
@@ -526,12 +526,11 @@ export default function OptionsApp() {
                   placeholder="you@example.com"
                   onChange={(value) => void patch({ caldavEmail: value, caldavUsername: value })}
                 />
-                <TextSetting
+                <SecretField
                   id="op-caldav-pass"
                   label={t("settings.caldav.password", lang)}
                   value={settings.caldavPassword}
                   placeholder={t("settings.caldav.passwordHint", lang)}
-                  type="password"
                   onChange={(value) => void patch({ caldavPassword: value, caldavCollectionUrl: "" })}
                 />
               </div>

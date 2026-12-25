@@ -80,3 +80,32 @@ describe("options surface", () => {
     });
   });
 });
+
+describe("options secret fields", () => {
+  it("renders an eye toggle for the FastNoteSync token and the CalDAV password", async () => {
+    await saveSettings({ mode: "fastnotesync", caldavEnabled: true, caldavPassword: "abc", fnsToken: "tok" });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(OptionsApp));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+
+    const toggles = [...container.querySelectorAll("button[aria-label='显示密码']")];
+    expect(toggles.length).toBeGreaterThanOrEqual(2);
+    const secretInputs = [...container.querySelectorAll("input[type='password']")];
+    expect(secretInputs.length).toBeGreaterThanOrEqual(2);
+
+    await act(async () => {
+      (toggles[0] as HTMLButtonElement).click();
+    });
+    expect(container.querySelectorAll("input[type='text']").length).toBeGreaterThanOrEqual(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});

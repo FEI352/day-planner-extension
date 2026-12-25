@@ -11,6 +11,7 @@
 import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as UiPrimitives from "@deepseek-ai/dsh-client-ui-primitives/client";
 import chroma from "chroma-js";
+import { SecretInput } from "./secret-input";
 import { playSound as playSoundcn } from "./soundcn/sound-engine";
 import { successChimeSound } from "./soundcn/success-chime";
 import { confirmation001Sound } from "./soundcn/confirmation-001";
@@ -16202,13 +16203,12 @@ function DayPlannerBody({
                           <span className="dp-sync-hint-pill">{integMeta.fastnotesync.tokenHint}</span>
                         )}
                       </span>
-                      <input
-                        type="password"
+                      <SecretInput
                         className="dp-input"
                         value={fnsTokenInput}
-                        onChange={(e) => setFnsTokenInput(e.target.value)}
+                        onChange={setFnsTokenInput}
                         placeholder={integMeta?.fastnotesync.hasEffectiveToken ? t("sync.secretKeep") : t("sync.secretEmpty")}
-                        autoComplete="off"
+                        label={t("sync.fnsToken")}
                       />
                     </div>
                     <div className="dp-sync-actions">
@@ -16297,13 +16297,12 @@ function DayPlannerBody({
                           <span className="dp-sync-hint-pill">{integMeta.caldav.passwordHint}</span>
                         )}
                       </span>
-                      <input
-                        type="password"
+                      <SecretInput
                         className="dp-input"
                         value={caldavPassInput}
-                        onChange={(e) => setCaldavPassInput(e.target.value)}
+                        onChange={setCaldavPassInput}
                         placeholder={integMeta?.caldav.hasEffectivePassword ? t("sync.secretKeep") : t("sync.secretEmpty")}
-                        autoComplete="off"
+                        label={t("sync.caldavPass")}
                       />
                     </div>
                     <div className="dp-sync-actions">

@@ -641,3 +641,29 @@ input[type="radio"] {
 }
 .op-hint.is-ok-text { color: #047857; }
 :root[data-theme="dark"] .op-hint.is-ok-text { color: #34d399; }
+
+.dp-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.dp-secret > input { flex: 1 1 auto; min-width: 0; }
+.dp-secret-toggle {
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.dp-secret-toggle:hover { background: var(--panel-3); color: var(--text); }
+.dp-secret-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.dp-secret-toggle[aria-pressed="true"] { color: var(--text); border-color: var(--line-strong); }
