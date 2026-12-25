@@ -56,9 +56,24 @@
 `endMins` / `durationMins` / `supMins` / `subMins` / `status` / `marker` / `body` / `raw` / `line` /
 `section` / `tags` / `anchor` / `hasEmbed` / `hasAnchor` / `canonicalKey` …
 
-### 安装
+#### FastNoteSync 直连（v0.2.1 修复后）
 
-1. 在 Releases 下载 `day-planner-extension-v0.2.0.zip` 并解压；
+| 字段 | 正确填法 | 常见错误 |
+| --- | --- | --- |
+| Vault | `obsidian`（单个名称） | 填成 `notes/xxx/dailynotes` 这类路径 |
+| Daily Notes Directory / 日记路径模板 | `notes/dailynotes`，或模板 `notes/dailynotes/{{YYYY-MM-DD}}.md` | 只写 `notes/dailynotes.md`（缺少日期） |
+| Auth Token | 面板 Sync 卡片或设置页任一处填写即可 | —— 两处现在共用同一份配置 |
+| 访问权限 | 首次使用点「授予访问权限」 | 未授权时浏览器直接拦截 fetch |
+
+- **Test 是真实请求**：会真的发出 `GET <base>/api/note?vault=…&path=<今天>.md`，返回 HTTP 状态、真实延迟、vault、探测路径，以及 `404（今天还没有日记）` / `401/403 认证失败` / `code 308 令牌过期` 的真实结果。
+- **远程模式绝不写入演示数据**：404 只显示空日程；认证/网络错误会在面板顶部常驻红条（含「设置」按钮），不再用示例任务掩盖问题。
+- 面板 Sync 卡片与设置页是**同一份配置**（`chrome.storage.local`）；令牌只以 `…abcd` 形式回显，从不导出。
+
+![同步失败提示](docs/screenshot-sync-error.png)
+
+## 安装
+
+1. 在 Releases 下载 `day-planner-extension-v0.2.1.zip` 并解压；
 2. `chrome://extensions` → 开启开发者模式 → **加载已解压的扩展程序** → 选择解压目录；
 3. 任意网页右侧出现悬浮球：**点击**开侧边栏（不支持时自动降级为页内抽屉），**悬停**出快捷操作
    （快速新增 / 在此站点隐藏 / 设置），**拖动**可沿边缘移动并自动吸附；
@@ -89,7 +104,7 @@ npm install
 npm run typecheck   # tsc --noEmit（严格模式；移植文件带 @ts-nocheck）
 npm test            # 50 个测试：解析引擎 / 变更 / API 工具 / 设置页渲染
 npm run build       # esbuild → dist/（图标由 sharp 从 icon.svg 光栅化）
-npm run package     # day-planner-extension-v0.2.0.zip
+npm run package     # day-planner-extension-v0.2.1.zip
 ```
 
 `dist/` 本身就是可直接加载的扩展目录。

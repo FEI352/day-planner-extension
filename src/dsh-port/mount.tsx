@@ -1,6 +1,6 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { installApiBridge } from "./api-bridge";
+import { bridgeEvents, installApiBridge } from "./api-bridge";
 import { DayPlannerBody, DICT, injectStyles } from "./client";
 
 type UiLanguage = "zh" | "en";
@@ -70,6 +70,48 @@ class HostErrorBoundary extends Component<{ children: ReactNode; onError?: (erro
   }
 }
 
+/**
+ * Thin host banner: the ported client only shows a 3.6s toast, which is easy to
+ * miss when a remote data source is misconfigured. This strip stays until the
+ * next successful request, without touching the Day Planner layout itself.
+ */
+function BridgeBanner() {
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    const onError = (event: Event): void => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail) setMessage(detail);
+    };
+    const onOk = (): void => setMessage(null);
+    bridgeEvents.addEventListener("dp:error", onError);
+    bridgeEvents.addEventListener("dp:ok", onOk);
+    return () => {
+      bridgeEvents.removeEventListener("dp:error", onError);
+      bridgeEvents.removeEventListener("dp:ok", onOk);
+    };
+  }, []);
+  if (!message) return null;
+  const zh = !navigator.language || navigator.language.toLowerCase().startsWith("zh");
+  const openSettings = (): void => {
+    try {
+      void chrome.runtime.openOptionsPage();
+    } catch {
+      /* ignore */
+    }
+  };
+  return (
+    <div className="dp-host-banner" role="alert">
+      <span className="dp-host-banner-text">{message}</span>
+      <button type="button" className="dp-host-banner-btn" onClick={openSettings}>
+        {zh ? "设置" : "Settings"}
+      </button>
+      <button type="button" className="dp-host-banner-close" aria-label="dismiss" onClick={() => setMessage(null)}>
+        ×
+      </button>
+    </div>
+  );
+}
+
 /** Mirror the extension theme onto the two switches the ported client reads. */
 export function applyHostTheme(dark: boolean): void {
   document.body.toggleAttribute("data-ds-dark-theme", dark);
@@ -91,7 +133,12 @@ export function mountDayPlanner(container: HTMLElement, options: MountOptions): 
   const root = createRoot(container);
   root.render(
     <HostErrorBoundary onError={options.onError}>
-      <DayPlannerBody useTabInfo={useTabInfo} t={t} />
+      <div className="dp-shell-host">
+        <BridgeBanner />
+        <div className="dp-shell-body">
+          <DayPlannerBody useTabInfo={useTabInfo} t={t} />
+        </div>
+      </div>
     </HostErrorBoundary>,
   );
   return root;

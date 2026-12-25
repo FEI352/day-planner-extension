@@ -1,23 +1,33 @@
 /**
  * Browser virtual backend for the ported Day Planner client.
  *
- * The real UI speaks to `/api/dsh-day-planner/*` (plan, range, note, action,
- * prefs, integrations, integrations/test, caldav/reconcile, font). This module
- * installs a scoped `window.fetch` interceptor so the *unmodified* client works
- * inside an MV3 side panel:
+ * The real UI speaks to `/api/dsh-day-planner/*`. This module installs a scoped
+ * `window.fetch` interceptor so the *unmodified* client works inside an MV3
+ * side panel:
  *
- *   local        → every endpoint implemented against chrome.storage.local with
- *                  the exact PlanPayload / RangePayload / NotePreviewPayload /
- *                  DayPlannerPrefs / DayPlannerIntegrationsPublic schema.
- *   fastnotesync → read GET /api/note (never POST to read), write POST /api/note
- *                  with an explicit id, same local parse + mutation engine.
- *   day-planner-api → 1:1 forward to <server>/api/dsh-day-planner/* so the real
- *                  Harness plugin (CalDAV, embeddings, fonts) answers verbatim.
+ *   local            chrome.storage.local Markdown (zero setup, seeds a demo note)
+ *   fastnotesync     real FastNoteSync REST (GET to read, POST to write) — never
+ *                    seeds demo data, never hides auth/network errors
+ *   day-planner-api  1:1 forward to <server>/api/dsh-day-planner/* so CalDAV,
+ *                    vault link resolution and the STFangsong font keep working
+ *
+ * Single source of truth: the extension settings record (chrome.storage.local).
+ * `GET/POST integrations` is a projection of that record, so the panel's Sync
+ * card and the options page can never disagree again.
  */
-import { getSettings } from "../shared/storage";
+import { getSettings, saveSettings } from "../shared/storage";
+import type { Settings } from "../shared/types";
+import {
+  dirFromNotePath,
+  maskToken,
+  notePathFromDir,
+  probeFastNoteSync,
+  readFastNote,
+  writeFastNote,
+  type FnsConfig,
+} from "./fns-client";
 import {
   applyAction,
-  dailyNotePath,
   enumerateIsoDates,
   hash16,
   nowParts,
@@ -32,55 +42,32 @@ import {
 
 const API_PREFIX = "api/dsh-day-planner/";
 const PREFS_KEY = "dayPlanner.prefs.v1";
-const INTEGRATIONS_KEY = "dayPlanner.integrations.v1";
+const CALDAV_KEY = "dayPlanner.caldav.v1";
+const LEGACY_INTEGRATIONS_KEY = "dayPlanner.integrations.v1";
 const NOTE_PREFIX = "dayPlanner.note.";
 
-interface IntegrationsPublic {
-  fastnotesync: {
-    enabled: boolean;
-    baseUrl: string;
-    fallbackUrl: string;
-    vault: string;
-    dailyNoteDir: string;
-    hasCustomToken: boolean;
-    hasEffectiveToken: boolean;
-    tokenHint: string;
-  };
-  caldav: {
-    enabled: boolean;
-    url: string;
-    username: string;
-    calendarName: string;
-    reverseReconcile: boolean;
-    reconcileAllTodos: boolean;
-    hasCustomPassword: boolean;
-    hasEffectivePassword: boolean;
-    passwordHint: string;
-  };
+interface CaldavEcho {
+  enabled: boolean;
+  url: string;
+  username: string;
+  calendarName: string;
+  reverseReconcile: boolean;
+  reconcileAllTodos: boolean;
+  hasCustomPassword: boolean;
+  hasEffectivePassword: boolean;
+  passwordHint: string;
 }
 
-const DEFAULT_INTEGRATIONS: IntegrationsPublic = {
-  fastnotesync: {
-    enabled: false,
-    baseUrl: "",
-    fallbackUrl: "",
-    vault: "",
-    dailyNoteDir: "notes/dailynotes",
-    hasCustomToken: false,
-    hasEffectiveToken: false,
-    tokenHint: "",
-  },
-  caldav: {
-    enabled: false,
-    url: "",
-    username: "",
-    calendarName: "",
-    reverseReconcile: false,
-    reconcileAllTodos: false,
-    hasCustomPassword: false,
-    hasEffectivePassword: false,
-    passwordHint: "",
-  },
+const DEFAULT_CALDAV: CaldavEcho = {
+  enabled: false,
+  url: "",
+  username: "",
+  calendarName: "",
+  reverseReconcile: false,
+  reconcileAllTodos: false,
+  hasCustomPassword: false,
+  hasEffectivePassword: false,
+  passwordHint: "",
 };
 
 function json(value: unknown, status = 200): Response {
@@ -116,20 +103,11 @@ async function writeKey(key: string, value: unknown): Promise<void> {
   await area.set({ [key]: value });
 }
 
-async function noteExists(date: string): Promise<boolean> {
-  const area = storage();
-  if (!area) return false;
-  const key = `${NOTE_PREFIX}${date}`;
-  const res = await area.get(key);
-  return typeof res?.[key] === "string";
-}
-
 async function readNote(date: string): Promise<string | null> {
   const area = storage();
   if (!area) return null;
-  const key = `${NOTE_PREFIX}${date}`;
-  const res = await area.get(key);
-  const value = res?.[key];
+  const res = await area.get(`${NOTE_PREFIX}${date}`);
+  const value = res?.[`${NOTE_PREFIX}${date}`];
   return typeof value === "string" ? value : null;
 }
 
@@ -159,10 +137,31 @@ const SEED = (lang: string): string =>
         "  - [ ] 列出三个要点",
         "- [<] 14:00 - 15:00 团队同步会议 <sup>60m</sup>",
         "- [ ] 16:00 回复待处理的邮件 <sup>20m</sup>",
-        "- [x] 17:30 复盘今天的学习笔记 <sub>25m</sub>",
+        "- [x] 17:30 DONE 复盘今天的学习笔记 <sub>25m</sub>",
         "- [ ] 20:00 阅读 30 分钟 #study ^reading",
         "",
       ].join("\n");
+
+function fnsConfigOf(settings: Settings): FnsConfig {
+  return {
+    baseUrl: settings.fnsBaseUrl,
+    fallbackUrl: settings.fnsFallbackUrl,
+    vault: settings.fnsVault || "obsidian",
+    dir: dirFromNotePath(settings.fnsNotePath),
+    token: settings.fnsToken,
+  };
+}
+
+function notePathOf(settings: Settings, date: string): string {
+  return notePathFromDir(dirFromNotePath(settings.fnsNotePath), date);
+}
+
+function sourcePathOf(settings: Settings, date: string): string {
+  return settings.mode === "local" ? `notes/dailynotes/${date}.md` : notePathOf(settings, date);
+}
+
+/** Host-level status bus: the panel shows a persistent banner on failures. */
+export const bridgeEvents = new EventTarget();
 
 export interface BridgeHandle {
   dispose: () => void;
@@ -174,89 +173,67 @@ let installed: BridgeHandle | null = null;
 export function installApiBridge(): BridgeHandle {
   if (installed) return installed;
   const original = window.fetch.bind(window);
-  const remoteIds = new Map<string, string>();
 
-  const settingsOf = () => getSettings();
+  // Note ids are only meaningful for the config that produced them.
+  const noteIds = new Map<string, string>();
+  let configSignature = "";
+
+  function syncConfigSignature(config: FnsConfig): void {
+    const next = `${config.baseUrl}|${config.fallbackUrl ?? ""}|${config.vault}|${config.dir}|${config.token.length}`;
+    if (next !== configSignature) {
+      configSignature = next;
+      noteIds.clear();
+    }
+  }
+
+  async function settingsNow(): Promise<Settings> {
+    const settings = await getSettings();
+    syncConfigSignature(fnsConfigOf(settings));
+    return settings;
+  }
 
   async function remoteForward(rest: string, init: RequestInit | undefined, baseUrl: string, token: string): Promise<Response> {
     const base = baseUrl.trim().replace(/\/+$/, "");
-    if (!base) {
-      return json({ ok: false, error: "Day Planner API base URL is not configured" }, 400);
-    }
+    if (!base) return json({ ok: false, error: "Day Planner API base URL is not configured" }, 400);
     const headers = new Headers(init?.headers ?? {});
     if (token.trim() && !headers.has("authorization")) headers.set("authorization", `Bearer ${token.trim()}`);
     return original(`${base}/api/dsh-day-planner/${rest}`, { ...init, headers });
   }
 
-  async function fnsNotePath(date: string): Promise<string> {
-    const settings = await settingsOf();
-    const integrations = await readKey<IntegrationsPublic>(INTEGRATIONS_KEY, DEFAULT_INTEGRATIONS);
-    const dir = integrations.fastnotesync.dailyNoteDir || "notes/dailynotes";
-    void settings;
-    return dailyNotePath(dir, date);
-  }
-
-  async function fnsRead(date: string): Promise<string | null> {
-    const settings = await settingsOf();
-    const base = settings.fnsBaseUrl.trim().replace(/\/+$/, "");
-    if (!base) return null;
-    const path = await fnsNotePath(date);
-    const query = new URLSearchParams({ vault: settings.fnsVault, path });
-    try {
-      const res = await original(`${base}/api/note?${query.toString()}`, {
-        method: "GET",
-        headers: { accept: "application/json", authorization: `Bearer ${settings.fnsToken}` },
-      });
-      if (!res.ok) return null;
-      const text = await res.text();
-      const payload = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-      const data = (payload?.data ?? payload) as Record<string, unknown> | null;
-      const content = typeof data?.content === "string" ? data.content : typeof payload?.content === "string" ? payload.content : null;
-      const id = data?.id ?? payload?.id;
-      if (id !== undefined && id !== null) remoteIds.set(date, String(id));
-      return content;
-    } catch {
-      return null;
-    }
-  }
-
-  async function fnsWrite(date: string, content: string): Promise<void> {
-    const settings = await settingsOf();
-    const base = settings.fnsBaseUrl.trim().replace(/\/+$/, "");
-    if (!base) throw new Error("FastNoteSync base URL is not configured");
-    const path = await fnsNotePath(date);
-    const size = new TextEncoder().encode(content).length;
-    const res = await original(`${base}/api/note`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${settings.fnsToken}` },
-      body: JSON.stringify({ id: remoteIds.get(date) ?? "skip", vault: settings.fnsVault, path, content, size }),
-    });
-    if (!res.ok) throw new Error(`FastNoteSync write failed (HTTP ${res.status})`);
-  }
-
+  /**
+   * Load one day. `null` means "there is genuinely no note" (local miss or FNS 404).
+   * FNS auth/network failures throw, so the panel can show the real reason.
+   */
   async function loadContent(date: string): Promise<string | null> {
-    const settings = await settingsOf();
+    const settings = await settingsNow();
     if (settings.mode === "fastnotesync") {
-      const remote = await fnsRead(date);
-      if (remote !== null) {
-        await writeNote(date, remote);
-        return remote;
-      }
-      return readNote(date);
+      const config = fnsConfigOf(settings);
+      const path = notePathOf(settings, date);
+      const result = await readFastNote(config, path);
+      if (result.content === null) return null;
+      if (result.id) noteIds.set(`${config.baseUrl}|${config.vault}|${path}`, result.id);
+      await writeNote(date, result.content);
+      return result.content;
     }
     return readNote(date);
   }
 
   async function saveContent(date: string, content: string): Promise<void> {
-    const settings = await settingsOf();
+    const settings = await settingsNow();
+    if (settings.mode === "fastnotesync") {
+      const config = fnsConfigOf(settings);
+      const path = notePathOf(settings, date);
+      const id = noteIds.get(`${config.baseUrl}|${config.vault}|${path}`);
+      await writeFastNote(config, path, content, id);
+    }
     await writeNote(date, content);
-    if (settings.mode === "fastnotesync") await fnsWrite(date, content);
   }
 
   async function buildPlan(dateInput?: string, knownHash = ""): Promise<PlanPayload> {
-    const settings = await settingsOf();
+    const settings = await settingsNow();
     const parts = nowParts();
     const date = validDateStr(dateInput) ? dateInput : parts.dateStr;
+
     if (settings.mode === "day-planner-api" && settings.apiBaseUrl.trim()) {
       const res = await remoteForward("plan", {
         method: "POST",
@@ -267,30 +244,23 @@ export function installApiBridge(): BridgeHandle {
     }
 
     let content = await loadContent(date);
-    if (content === null && !(await noteExists(date))) {
+    // Demo seed exists ONLY for the local data source. A real FastNoteSync
+    // server must never receive generated tasks.
+    if (content === null && settings.mode === "local") {
       content = SEED(settings.language);
-      await saveContent(date, content);
+      await writeNote(date, content);
     }
-    const parsed = parseDay(content, date, parts, await fnsNotePath(date));
+
+    const parsed = parseDay(content, date, parts, sourcePathOf(settings, date));
     const contentHash = content === null ? "MISSING" : hash16(content);
     if (knownHash && contentHash === knownHash && content !== null) {
-      return {
-        ok: true,
-        unchanged: true,
-        contentHash,
-        ...parsed,
-      } as PlanPayload;
+      return { ok: true, unchanged: true, contentHash, ...parsed } as PlanPayload;
     }
-    return {
-      ok: true,
-      contentHash,
-      calOneOffDates: [],
-      ...parsed,
-    };
+    return { ok: true, contentHash, calOneOffDates: [], ...parsed } as PlanPayload;
   }
 
   async function buildRange(startDate: string, endDate: string): Promise<RangePayload> {
-    const settings = await settingsOf();
+    const settings = await settingsNow();
     const parts = nowParts();
     if (settings.mode === "day-planner-api" && settings.apiBaseUrl.trim()) {
       const res = await remoteForward("range", {
@@ -307,7 +277,7 @@ export function installApiBridge(): BridgeHandle {
     const days = [];
     for (const date of dates) {
       const content = await loadContent(date);
-      const parsed = parseDay(content, date, parts, await fnsNotePath(date));
+      const parsed = parseDay(content, date, parts, sourcePathOf(settings, date));
       days.push({
         date: parsed.date,
         today: parsed.today,
@@ -338,7 +308,7 @@ export function installApiBridge(): BridgeHandle {
   }
 
   async function runAction(payload: ActionPayload): Promise<PlanPayload> {
-    const settings = await settingsOf();
+    const settings = await settingsNow();
     const parts = nowParts();
     const date = validDateStr(payload.date) ? payload.date : parts.dateStr;
     if (settings.mode === "day-planner-api" && settings.apiBaseUrl.trim()) {
@@ -358,113 +328,177 @@ export function installApiBridge(): BridgeHandle {
     return buildPlan(date);
   }
 
+  async function handleIntegrationsGet(): Promise<Response> {
+    const settings = await settingsNow();
+    const caldav = await readKey<CaldavEcho>(CALDAV_KEY, DEFAULT_CALDAV);
+    const token = settings.fnsToken.trim();
+    return json({
+      ok: true,
+      config: {
+        fastnotesync: {
+          enabled: settings.mode === "fastnotesync",
+          baseUrl: settings.fnsBaseUrl,
+          fallbackUrl: settings.fnsFallbackUrl,
+          vault: settings.fnsVault,
+          dailyNoteDir: dirFromNotePath(settings.fnsNotePath),
+          hasCustomToken: Boolean(token),
+          hasEffectiveToken: Boolean(token),
+          tokenHint: maskToken(token),
+        },
+        caldav: { ...DEFAULT_CALDAV, ...caldav },
+      },
+    });
+  }
+
+  async function handleIntegrationsSave(body: Record<string, unknown>): Promise<Response> {
+    const config = (body.config ?? {}) as Record<string, unknown>;
+    const incoming = (config.fastnotesync ?? {}) as Record<string, unknown>;
+    const caldavIn = (config.caldav ?? {}) as Record<string, unknown>;
+    const settings = await settingsNow();
+    const patch: Partial<Settings> = {};
+
+    if (typeof incoming.baseUrl === "string") patch.fnsBaseUrl = incoming.baseUrl.trim();
+    if (typeof incoming.fallbackUrl === "string") patch.fnsFallbackUrl = incoming.fallbackUrl.trim();
+    if (typeof incoming.vault === "string") patch.fnsVault = incoming.vault.trim();
+    if (typeof incoming.dailyNoteDir === "string" && incoming.dailyNoteDir.trim()) {
+      const dir = incoming.dailyNoteDir.trim().replace(/^\/+|\/+$/g, "");
+      patch.fnsNotePath = `${dir}/{{YYYY-MM-DD}}.md`;
+    }
+    const tokenCandidate = incoming.token ?? incoming.authToken;
+    if (typeof tokenCandidate === "string" && tokenCandidate.trim()) {
+      patch.fnsToken = tokenCandidate.trim();
+    }
+    const effectiveBase = String(patch.fnsBaseUrl ?? settings.fnsBaseUrl).trim();
+    const enabled = incoming.enabled !== false;
+    patch.mode = enabled && effectiveBase ? "fastnotesync" : settings.mode === "fastnotesync" ? "local" : settings.mode;
+
+    const next = await saveSettings(patch);
+    syncConfigSignature(fnsConfigOf(next));
+
+    if (caldavIn && typeof caldavIn === "object") {
+      const merged: CaldavEcho = {
+        ...DEFAULT_CALDAV,
+        ...(await readKey<CaldavEcho>(CALDAV_KEY, DEFAULT_CALDAV)),
+        enabled: caldavIn.enabled === true,
+        url: typeof caldavIn.url === "string" ? caldavIn.url : "",
+        username: typeof caldavIn.username === "string" ? caldavIn.username : "",
+        calendarName: typeof caldavIn.calendarName === "string" ? caldavIn.calendarName : "",
+      };
+      await writeKey(CALDAV_KEY, merged);
+    }
+
+    // The panel writes integrations from its Sync tab; mirror it back so the
+    // card immediately shows the persisted values (and the masked token).
+    const response = await handleIntegrationsGet();
+    return response;
+  }
+
+  async function handleTest(body: Record<string, unknown>): Promise<Response> {
+    const settings = await settingsNow();
+    const draft = (body.draft ?? {}) as Record<string, unknown>;
+    const target = String(body.target ?? "");
+    if (target === "caldav") {
+      return json({ ok: false, error: "独立版扩展不内置 CalDAV 客户端（切到 Day Planner API 模式即可使用）" });
+    }
+    const config = {
+      baseUrl: typeof draft.baseUrl === "string" ? draft.baseUrl : settings.fnsBaseUrl,
+      fallbackUrl: typeof draft.fallbackUrl === "string" ? draft.fallbackUrl : settings.fnsFallbackUrl,
+      vault: typeof draft.vault === "string" ? draft.vault : settings.fnsVault,
+      dir:
+        typeof draft.dailyNoteDir === "string" && draft.dailyNoteDir.trim()
+          ? draft.dailyNoteDir
+          : dirFromNotePath(settings.fnsNotePath),
+      token:
+        typeof draft.token === "string" && draft.token.trim()
+          ? draft.token
+          : typeof draft.authToken === "string" && draft.authToken.trim()
+            ? draft.authToken
+            : settings.fnsToken,
+    };
+    const probe = await probeFastNoteSync(config, nowParts().dateStr);
+    return json({ ...probe, vault: probe.vault ?? config.vault, probePath: probe.probePath ?? notePathFromDir(config.dir, nowParts().dateStr) });
+  }
+
+  async function handleNotePreview(body: Record<string, unknown>): Promise<Response> {
+    const settings = await settingsNow();
+    const target = String(body.target ?? "");
+    const match = /(\d{4}-\d{2}-\d{2})/.exec(target);
+    const payload: NotePreviewPayload = {
+      ok: false,
+      path: target,
+      title: target.split("/").pop()?.replace(/\.md$/i, "") ?? target,
+      subpath: "",
+      highlightLine: null,
+      content: "",
+    };
+    if (!match) return json({ ...payload, error: "无法解析该链接目标" });
+    const content = await loadContent(match[1]);
+    if (content === null) {
+      return json({ ...payload, error: settings.mode === "fastnotesync" ? "该日期在 FastNoteSync 中还没有日记" : "该日期还没有日记" });
+    }
+    const anchorMatch = /#\^([A-Za-z0-9_-]+)/.exec(target);
+    let highlightLine: number | null = null;
+    if (anchorMatch) {
+      const lines = content.split(/\r?\n/);
+      const idx = lines.findIndex((line) => line.includes(`^${anchorMatch[1]}`));
+      if (idx >= 0) highlightLine = idx + 1;
+    }
+    return json({
+      ok: true,
+      path: target,
+      title: payload.title,
+      subpath: anchorMatch ? `#^${anchorMatch[1]}` : "",
+      highlightLine,
+      content,
+    });
+  }
+
   async function handle(rest: string, init: RequestInit | undefined): Promise<Response> {
-    const settings = await settingsOf();
+    const settings = await settingsNow();
     const method = (init?.method ?? "GET").toUpperCase();
     const body = init?.body && typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
 
     if (settings.mode === "day-planner-api" && settings.apiBaseUrl.trim()) {
-      const isPrefs = rest.startsWith("prefs");
-      if (!isPrefs) return remoteForward(rest, init, settings.apiBaseUrl, settings.apiToken);
+      return remoteForward(rest, init, settings.apiBaseUrl, settings.apiToken);
     }
 
     if (rest === "plan" && method === "POST") {
       return json(await buildPlan(typeof body.date === "string" ? body.date : undefined, String(body.knownHash ?? "")));
     }
-
     if (rest === "range" && method === "POST") {
       return json(await buildRange(String(body.startDate ?? ""), String(body.endDate ?? "")));
     }
-
     if (rest === "action" && method === "POST") {
-      try {
-        return json(await runAction(body as unknown as ActionPayload));
-      } catch (error) {
-        return json({ ok: false, error: String((error as Error)?.message || error) }, 409);
-      }
+      return json(await runAction(body as unknown as ActionPayload));
     }
-
     if (rest === "note" && method === "POST") {
-      const target = String(body.target ?? "");
-      const match = /(\d{4}-\d{2}-\d{2})/.exec(target);
-      const payload: NotePreviewPayload = {
-        ok: false,
-        path: target,
-        title: target.split("/").pop()?.replace(/\.md$/i, "") ?? target,
-        subpath: "",
-        highlightLine: null,
-        content: "",
-      };
-      if (!match) {
-        return json({ ...payload, error: "仅本地模式：无法解析该链接目标" });
-      }
-      const content = await loadContent(match[1]);
-      if (content === null) return json({ ...payload, error: "该日期还没有日记" });
-      const anchorMatch = /#\^([A-Za-z0-9_-]+)/.exec(target);
-      let highlightLine: number | null = null;
-      if (anchorMatch) {
-        const lines = content.split(/\r?\n/);
-        const idx = lines.findIndex((line) => line.includes(`^${anchorMatch[1]}`));
-        if (idx >= 0) highlightLine = idx + 1;
-      }
-      return json({
-        ok: true,
-        path: target,
-        title: payload.title,
-        subpath: anchorMatch ? `#^${anchorMatch[1]}` : "",
-        highlightLine,
-        content,
-      });
+      return handleNotePreview(body);
+    }
+    if (rest === "integrations" && method === "GET") {
+      return handleIntegrationsGet();
+    }
+    if (rest === "integrations" && method === "POST") {
+      return handleIntegrationsSave(body);
+    }
+    if (rest === "integrations/test" && method === "POST") {
+      return handleTest(body);
+    }
+    if (rest === "caldav/reconcile") {
+      return json({ ok: true, count: 0, alreadyExcludedCount: 0 });
+    }
+    if (rest.startsWith("font/")) {
+      return new Response(null, { status: 404 });
     }
 
-    if (rest.startsWith("prefs")) {
-      if (method === "GET") {
-        return json({ ok: true, prefs: await readKey<LocalPrefs>(PREFS_KEY, {}) });
-      }
+    if (method === "GET") {
+      return json({ ok: true, prefs: await readKey<LocalPrefs>(PREFS_KEY, {}) });
+    }
+    if (method === "POST") {
       const patch = (body.prefs ?? body) as LocalPrefs;
       const merged = { ...(await readKey<LocalPrefs>(PREFS_KEY, {})), ...patch };
       await writeKey(PREFS_KEY, merged);
       return json({ ok: true, prefs: merged });
     }
-
-    if (rest === "integrations" && method === "GET") {
-      const config = await readKey<IntegrationsPublic>(INTEGRATIONS_KEY, DEFAULT_INTEGRATIONS);
-      return json({ ok: true, config: { ...DEFAULT_INTEGRATIONS, ...config } });
-    }
-
-    if (rest === "integrations" && method === "POST") {
-      const incoming = (body.config ?? {}) as Partial<IntegrationsPublic>;
-      const merged: IntegrationsPublic = {
-        fastnotesync: { ...DEFAULT_INTEGRATIONS.fastnotesync, ...(incoming.fastnotesync ?? {}) },
-        caldav: { ...DEFAULT_INTEGRATIONS.caldav, ...(incoming.caldav ?? {}) },
-      };
-      await writeKey(INTEGRATIONS_KEY, merged);
-      return json({ ok: true, config: merged });
-    }
-
-    if (rest === "integrations/test" && method === "POST") {
-      const target = String(body.target ?? "");
-      if (target === "fastnotesync") {
-        const settings = await settingsOf();
-        return json({
-          ok: Boolean(settings.fnsBaseUrl),
-          endpoint: settings.fnsBaseUrl || "(未配置)",
-          latencyMs: 1,
-          hasTodayNote: false,
-          error: settings.fnsBaseUrl ? undefined : "请先填写 FastNoteSync 地址与令牌",
-        });
-      }
-      return json({ ok: false, error: "独立版扩展不内置 CalDAV 客户端" });
-    }
-
-    if (rest === "caldav/reconcile") {
-      return json({ ok: true, count: 0, alreadyExcludedCount: 0 });
-    }
-
-    if (rest.startsWith("font/")) {
-      return new Response(null, { status: 404 });
-    }
-
     return json({ ok: false, error: `unsupported endpoint: ${rest}` }, 404);
   }
 
@@ -474,9 +508,25 @@ export function installApiBridge(): BridgeHandle {
     if (idx === -1) return original(input, init);
     const rest = url.slice(idx + API_PREFIX.length).split("?")[0];
     try {
-      return await handle(rest, init);
+      const response = await handle(rest, init);
+      if (response.ok) bridgeEvents.dispatchEvent(new CustomEvent("dp:ok"));
+      else {
+        const clone = await response.clone().text();
+        let message = `HTTP ${response.status}`;
+        try {
+          const parsed = JSON.parse(clone) as { error?: string };
+          if (parsed?.error) message = parsed.error;
+        } catch {
+          /* keep status text */
+        }
+        bridgeEvents.dispatchEvent(new CustomEvent("dp:error", { detail: message }));
+      }
+      return response;
     } catch (error) {
-      return json({ ok: false, error: String((error as Error)?.message || error) }, 500);
+      const message = String((error as Error)?.message || error);
+      const permissionHint = Boolean((error as { permissionHint?: boolean })?.permissionHint);
+      bridgeEvents.dispatchEvent(new CustomEvent("dp:error", { detail: message }));
+      return json({ ok: false, error: message, permissionHint }, 502);
     }
   };
 
@@ -487,5 +537,34 @@ export function installApiBridge(): BridgeHandle {
       installed = null;
     },
   };
+
+  void migrateLegacyIntegrations();
   return installed;
+}
+
+/**
+ * v0.2.0 stored the Sync card in `dayPlanner.integrations.v1`. Fold any saved
+ * values into the settings record so upgrades keep working with one source.
+ */
+async function migrateLegacyIntegrations(): Promise<void> {
+  const legacy = await readKey<Record<string, unknown> | null>(LEGACY_INTEGRATIONS_KEY, null);
+  if (!legacy || typeof legacy !== "object") return;
+  const fast = (legacy as { fastnotesync?: Record<string, unknown> }).fastnotesync;
+  if (!fast || typeof fast !== "object") {
+    await writeKey(LEGACY_INTEGRATIONS_KEY, null);
+    return;
+  }
+  const current = await getSettings();
+  const baseUrl = typeof fast.baseUrl === "string" ? fast.baseUrl.trim() : "";
+  const vault = typeof fast.vault === "string" ? fast.vault.trim() : "";
+  const dir = typeof fast.dailyNoteDir === "string" ? fast.dailyNoteDir.trim() : "";
+  const token = typeof fast.token === "string" ? fast.token.trim() : "";
+  const patch: Partial<Settings> = {};
+  if (baseUrl && !current.fnsBaseUrl) patch.fnsBaseUrl = baseUrl;
+  if (vault && (!current.fnsVault || current.fnsVault === "")) patch.fnsVault = vault;
+  if (dir && dir !== dirFromNotePath(current.fnsNotePath)) patch.fnsNotePath = `${dir}/{{YYYY-MM-DD}}.md`;
+  if (token && !current.fnsToken) patch.fnsToken = token;
+  if (fast.enabled === true && (baseUrl || current.fnsBaseUrl)) patch.mode = "fastnotesync";
+  if (Object.keys(patch).length > 0) await saveSettings(patch);
+  await writeKey(LEGACY_INTEGRATIONS_KEY, null);
 }

@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
   apiBaseUrl: "",
   apiToken: "",
   fnsBaseUrl: "",
+  fnsFallbackUrl: "",
   fnsToken: "",
   fnsVault: "",
   fnsNotePath: "notes/dailynotes/{{YYYY-MM-DD}}.md",

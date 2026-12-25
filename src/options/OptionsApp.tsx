@@ -28,9 +28,25 @@ import type {
   Settings,
   ThemeName,
 } from "../shared/types";
+import { dirFromNotePath, probeFastNoteSync } from "../dsh-port/fns-client";
+import { fnsConfigWarnings } from "../dsh-port/fns-warnings";
 import { Icon } from "../sidepanel/icons";
+import pkg from "../../package.json";
 
 const REPO_URL = "https://github.com/FEI352/day-planner-extension";
+
+/** Live manifest version, with the packaged version as a build-time fallback. */
+const APP_VERSION = (() => {
+  try {
+    if (typeof chrome !== "undefined" && chrome.runtime?.getManifest) {
+      const version = chrome.runtime.getManifest().version;
+      if (version) return version;
+    }
+  } catch {
+    /* not running as an extension (preview/tests) */
+  }
+  return String(pkg.version);
+})();
 const THEMES: ThemeName[] = ["dark", "light", "paper"];
 const LANGUAGES: Language[] = ["zh", "en"];
 
@@ -173,6 +189,11 @@ export default function OptionsApp() {
     };
   }, []);
 
+  const warnings = useMemo(
+    () => fnsConfigWarnings({ vault: settings.fnsVault, notePath: settings.fnsNotePath }),
+    [settings.fnsNotePath, settings.fnsVault],
+  );
+
   const resolvedPath = useMemo(
     () => formatNotePath(settings.fnsNotePath, selectedDate),
     [settings.fnsNotePath, selectedDate],
@@ -181,10 +202,30 @@ export default function OptionsApp() {
   const handleTest = useCallback(async () => {
     setTesting(true);
     setTestResult(null);
-    const result = await testConnection(settings);
-    setTestResult(result);
-    setTesting(false);
-  }, [settings]);
+    try {
+      if (settings.mode === "fastnotesync") {
+        // Real GET /api/note against the configured server (no fake latency).
+        const probe = await probeFastNoteSync(
+          {
+            baseUrl: settings.fnsBaseUrl,
+            fallbackUrl: settings.fnsFallbackUrl,
+            vault: settings.fnsVault,
+            dir: dirFromNotePath(settings.fnsNotePath),
+            token: settings.fnsToken,
+          },
+          today,
+        );
+        const detail = probe.ok
+          ? `HTTP ${probe.status ?? 200} · ${probe.latencyMs}ms · ${probe.endpoint ?? ""} · vault ${probe.vault ?? ""} · ${probe.probePath ?? ""}${probe.hasTodayNote ? " ✓" : " (404：今天还没有日记)"}`
+          : `${probe.error ?? "unknown error"}${probe.permissionHint ? ` — ${t("settings.permissionNeeded", lang)}` : ""}`;
+        setTestResult({ ok: probe.ok, message: detail });
+      } else {
+        setTestResult(await testConnection(settings));
+      }
+    } finally {
+      setTesting(false);
+    }
+  }, [lang, settings, today]);
 
   const handleGrant = useCallback(async () => {
     if (!remoteTarget) {
@@ -276,7 +317,7 @@ export default function OptionsApp() {
             <p>{t("app.subtitle", lang)}</p>
           </div>
         </div>
-        <span className="op-version">v0.1.0</span>
+        <span className="op-version">v{APP_VERSION}</span>
       </header>
 
       <main className="op-main">
@@ -340,6 +381,14 @@ export default function OptionsApp() {
                 onChange={(value) => void patch({ fnsBaseUrl: value })}
               />
               <TextSetting
+                id="op-fns-fallback"
+                label={t("settings.fnsFallbackUrl", lang)}
+                value={settings.fnsFallbackUrl}
+                placeholder="https://fastnote-fallback.example.com"
+                type="url"
+                onChange={(value) => void patch({ fnsFallbackUrl: value })}
+              />
+              <TextSetting
                 id="op-fns-token"
                 label={t("settings.fnsToken", lang)}
                 value={settings.fnsToken}
@@ -352,7 +401,7 @@ export default function OptionsApp() {
                   id="op-fns-vault"
                   label={t("settings.fnsVault", lang)}
                   value={settings.fnsVault}
-                  placeholder="notes"
+                  placeholder="obsidian"
                   onChange={(value) => void patch({ fnsVault: value })}
                 />
                 <TextSetting
@@ -363,6 +412,12 @@ export default function OptionsApp() {
                   onChange={(value) => void patch({ fnsNotePath: value })}
                 />
               </div>
+              {warnings.vaultLooksLikePath ? (
+                <p className="op-hint is-warn">{t("settings.vaultSlashHint", lang)}</p>
+              ) : null}
+              {warnings.templateMissingDateToken ? (
+                <p className="op-hint is-warn">{t("settings.pathTokenHint", lang)}</p>
+              ) : null}
               <p className="op-hint">
                 GET <code>/api/note</code> · POST <code>/api/note</code> · {resolvedPath}
               </p>
@@ -673,7 +728,7 @@ export default function OptionsApp() {
               <Icon name="external" size={13} />
               GitHub
             </a>
-            <span className="op-version">v0.1.0 · MIT</span>
+            <span className="op-version">v{APP_VERSION} · MIT</span>
           </div>
         </section>
       </main>

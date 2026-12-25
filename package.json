@@ -1,6 +1,6 @@
 {
   "name": "day-planner-extension",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Faithful standalone MV3 port of the dsh-day-planner panel: real Axis/List UI, floating ball, and local / FastNoteSync / Day Planner API backends.",
   "type": "module",

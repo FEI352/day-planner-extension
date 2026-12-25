@@ -109,6 +109,8 @@ export interface Settings {
   apiToken: string;
   /** FastNoteSync server root. */
   fnsBaseUrl: string;
+  /** Optional secondary FastNoteSync endpoint (LAN / fallback). */
+  fnsFallbackUrl: string;
   fnsToken: string;
   fnsVault: string;
   /** Path template, supports {{YYYY-MM-DD}} / {{YYYY}} / {{MM}} / {{DD}}. */

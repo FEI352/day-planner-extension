@@ -76,6 +76,19 @@ const DICT: Record<string, [string, string]> = {
   "settings.apiToken": ["访问令牌", "Access token"],
   "settings.fnsBaseUrl": ["FastNoteSync 地址", "FastNoteSync base URL"],
   "settings.fnsToken": ["访问令牌", "Access token"],
+  "settings.fnsFallbackUrl": ["备用地址（可选）", "Fallback URL (optional)"],
+  "settings.vaultSlashHint": [
+    "Vault 通常是一个名称（例如 obsidian），不是路径。目录请填在「日记路径模板」里。",
+    "A vault is a single name (e.g. obsidian), not a path. Put the folder in the daily-note template instead.",
+  ],
+  "settings.pathTokenHint": [
+    "路径模板必须包含 {{YYYY-MM-DD}}，例如 notes/dailynotes/{{YYYY-MM-DD}}.md",
+    "The template must contain {{YYYY-MM-DD}}, e.g. notes/dailynotes/{{YYYY-MM-DD}}.md",
+  ],
+  "settings.permissionNeeded": [
+    "如果测试提示无法连接 / Failed to fetch，请先点「授予访问权限」再测试。",
+    "If the test reports Failed to fetch, grant access with the button above and retry.",
+  ],
   "settings.fnsVault": ["笔记库名称", "Vault name"],
   "settings.fnsNotePath": ["日记路径模板", "Daily note path template"],
   "settings.ball.title": ["悬浮球", "Floating ball"],
