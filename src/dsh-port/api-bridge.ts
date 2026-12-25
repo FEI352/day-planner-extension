@@ -16,6 +16,7 @@
  * card and the options page can never disagree again.
  */
 import { getSettings, saveSettings } from "../shared/storage";
+import { createEmbedResolver, type ResolvedText } from "./embed-resolver";
 import type { Settings } from "../shared/types";
 import {
   dirFromNotePath,
@@ -26,6 +27,14 @@ import {
   writeFastNote,
   type FnsConfig,
 } from "./fns-client";
+import {
+  cleanCaldavUrl,
+  countEventsForDate,
+  getCaldavWindow,
+  reconcileCaldav,
+  testCaldavConnection,
+  type CaldavConfig,
+} from "./caldav";
 import {
   applyAction,
   enumerateIsoDates,
@@ -42,33 +51,8 @@ import {
 
 const API_PREFIX = "api/dsh-day-planner/";
 const PREFS_KEY = "dayPlanner.prefs.v1";
-const CALDAV_KEY = "dayPlanner.caldav.v1";
 const LEGACY_INTEGRATIONS_KEY = "dayPlanner.integrations.v1";
 const NOTE_PREFIX = "dayPlanner.note.";
-
-interface CaldavEcho {
-  enabled: boolean;
-  url: string;
-  username: string;
-  calendarName: string;
-  reverseReconcile: boolean;
-  reconcileAllTodos: boolean;
-  hasCustomPassword: boolean;
-  hasEffectivePassword: boolean;
-  passwordHint: string;
-}
-
-const DEFAULT_CALDAV: CaldavEcho = {
-  enabled: false,
-  url: "",
-  username: "",
-  calendarName: "",
-  reverseReconcile: false,
-  reconcileAllTodos: false,
-  hasCustomPassword: false,
-  hasEffectivePassword: false,
-  passwordHint: "",
-};
 
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
@@ -156,6 +140,22 @@ function notePathOf(settings: Settings, date: string): string {
   return notePathFromDir(dirFromNotePath(settings.fnsNotePath), date);
 }
 
+function caldavConfigOf(settings: Settings): CaldavConfig {
+  return {
+    enabled: settings.caldavEnabled,
+    url: cleanCaldavUrl(settings.caldavUrl),
+    username: settings.caldavUsername,
+    password: settings.caldavPassword,
+    calendarName: settings.caldavCalendarName,
+    reverseReconcile: settings.caldavReverseReconcile,
+    reconcileAllTodos: settings.caldavReconcileAllTodos,
+  };
+}
+
+function maskSecret(value: string): string {
+  return maskToken(value);
+}
+
 function sourcePathOf(settings: Settings, date: string): string {
   return settings.mode === "local" ? `notes/dailynotes/${date}.md` : notePathOf(settings, date);
 }
@@ -229,6 +229,20 @@ export function installApiBridge(): BridgeHandle {
     await writeNote(date, content);
   }
 
+  /** Resolve cross-file [[#^anchor]] embeds for every line before parsing. */
+  async function resolveEmbeds(content: string | null, date: string): Promise<Map<number, ResolvedText>> {
+    const map = new Map<number, ResolvedText>();
+    if (!content) return map;
+    if (!/!?\[\[[^\]]+\]\]/.test(content)) return map;
+    const resolver = createEmbedResolver({ currentDate: date, loadNote: (target) => loadContent(target) });
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const resolved = await resolver.resolveLine(lines[i], date);
+      if (resolved) map.set(i + 1, resolved);
+    }
+    return map;
+  }
+
   async function buildPlan(dateInput?: string, knownHash = ""): Promise<PlanPayload> {
     const settings = await settingsNow();
     const parts = nowParts();
@@ -251,12 +265,29 @@ export function installApiBridge(): BridgeHandle {
       await writeNote(date, content);
     }
 
-    const parsed = parseDay(content, date, parts, sourcePathOf(settings, date));
+    const caldavConfig = caldavConfigOf(settings);
+    let caldavWindow: Awaited<ReturnType<typeof getCaldavWindow>> | null = null;
+    if (caldavConfig.enabled) {
+      caldavWindow = await getCaldavWindow(caldavConfig, date, date);
+      if (!caldavWindow.ok) {
+        bridgeEvents.dispatchEvent(
+          new CustomEvent("dp:warning", { detail: `CalDAV 同步失败：${caldavWindow.error ?? "unknown"}` }),
+        );
+      }
+    }
+
+    const resolvedText = await resolveEmbeds(content, date);
+    const parsed = parseDay(content, date, parts, sourcePathOf(settings, date), caldavWindow ? { byDate: caldavWindow.byDate } : undefined, resolvedText);
     const contentHash = content === null ? "MISSING" : hash16(content);
     if (knownHash && contentHash === knownHash && content !== null) {
       return { ok: true, unchanged: true, contentHash, ...parsed } as PlanPayload;
     }
-    return { ok: true, contentHash, calOneOffDates: [], ...parsed } as PlanPayload;
+    return {
+      ok: true,
+      contentHash,
+      calOneOffDates: caldavWindow?.calOneOffDates ?? [],
+      ...parsed,
+    } as PlanPayload;
   }
 
   async function buildRange(startDate: string, endDate: string): Promise<RangePayload> {
@@ -274,10 +305,21 @@ export function installApiBridge(): BridgeHandle {
       validDateStr(startDate) ? startDate : parts.dateStr,
       validDateStr(endDate) ? endDate : startDate,
     );
+    const caldavConfig = caldavConfigOf(settings);
+    let caldavWindow: Awaited<ReturnType<typeof getCaldavWindow>> | null = null;
+    if (caldavConfig.enabled && dates.length > 0) {
+      caldavWindow = await getCaldavWindow(caldavConfig, dates[0], dates[dates.length - 1]);
+      if (!caldavWindow.ok) {
+        bridgeEvents.dispatchEvent(
+          new CustomEvent("dp:warning", { detail: `CalDAV 同步失败：${caldavWindow.error ?? "unknown"}` }),
+        );
+      }
+    }
     const days = [];
     for (const date of dates) {
       const content = await loadContent(date);
-      const parsed = parseDay(content, date, parts, sourcePathOf(settings, date));
+      const resolvedText = await resolveEmbeds(content, date);
+      const parsed = parseDay(content, date, parts, sourcePathOf(settings, date), caldavWindow ? { byDate: caldavWindow.byDate } : undefined, resolvedText);
       days.push({
         date: parsed.date,
         today: parsed.today,
@@ -300,9 +342,9 @@ export function installApiBridge(): BridgeHandle {
       today: parts.dateStr,
       nowHhmm: parts.hhmm,
       nowMins: parts.minsOfDay,
-      caldavOk: false,
-      caldavError: null,
-      calOneOffDates: [],
+      caldavOk: caldavWindow ? caldavWindow.ok : false,
+      caldavError: caldavWindow && !caldavWindow.ok ? caldavWindow.error ?? null : null,
+      calOneOffDates: caldavWindow?.calOneOffDates ?? [],
       days,
     };
   }
@@ -330,8 +372,8 @@ export function installApiBridge(): BridgeHandle {
 
   async function handleIntegrationsGet(): Promise<Response> {
     const settings = await settingsNow();
-    const caldav = await readKey<CaldavEcho>(CALDAV_KEY, DEFAULT_CALDAV);
     const token = settings.fnsToken.trim();
+    const caldavPassword = settings.caldavPassword;
     return json({
       ok: true,
       config: {
@@ -345,7 +387,17 @@ export function installApiBridge(): BridgeHandle {
           hasEffectiveToken: Boolean(token),
           tokenHint: maskToken(token),
         },
-        caldav: { ...DEFAULT_CALDAV, ...caldav },
+        caldav: {
+          enabled: settings.caldavEnabled,
+          url: settings.caldavUrl,
+          username: settings.caldavUsername,
+          calendarName: settings.caldavCalendarName,
+          reverseReconcile: settings.caldavReverseReconcile,
+          reconcileAllTodos: settings.caldavReconcileAllTodos,
+          hasCustomPassword: Boolean(caldavPassword),
+          hasEffectivePassword: Boolean(caldavPassword),
+          passwordHint: maskSecret(caldavPassword),
+        },
       },
     });
   }
@@ -376,15 +428,18 @@ export function installApiBridge(): BridgeHandle {
     syncConfigSignature(fnsConfigOf(next));
 
     if (caldavIn && typeof caldavIn === "object") {
-      const merged: CaldavEcho = {
-        ...DEFAULT_CALDAV,
-        ...(await readKey<CaldavEcho>(CALDAV_KEY, DEFAULT_CALDAV)),
-        enabled: caldavIn.enabled === true,
-        url: typeof caldavIn.url === "string" ? caldavIn.url : "",
-        username: typeof caldavIn.username === "string" ? caldavIn.username : "",
-        calendarName: typeof caldavIn.calendarName === "string" ? caldavIn.calendarName : "",
-      };
-      await writeKey(CALDAV_KEY, merged);
+      const caldavPatch: Partial<Settings> = {};
+      if (typeof caldavIn.enabled === "boolean") caldavPatch.caldavEnabled = caldavIn.enabled;
+      if (typeof caldavIn.url === "string") caldavPatch.caldavUrl = cleanCaldavUrl(caldavIn.url);
+      if (typeof caldavIn.username === "string") caldavPatch.caldavUsername = caldavIn.username.trim();
+      if (typeof caldavIn.calendarName === "string") caldavPatch.caldavCalendarName = caldavIn.calendarName.trim();
+      if (typeof caldavIn.reverseReconcile === "boolean") caldavPatch.caldavReverseReconcile = caldavIn.reverseReconcile;
+      if (typeof caldavIn.reconcileAllTodos === "boolean") caldavPatch.caldavReconcileAllTodos = caldavIn.reconcileAllTodos;
+      const caldavPassword = caldavIn.password ?? caldavIn.passwordApp;
+      if (typeof caldavPassword === "string" && caldavPassword.trim()) {
+        caldavPatch.caldavPassword = caldavPassword.trim();
+      }
+      if (Object.keys(caldavPatch).length > 0) await saveSettings(caldavPatch);
     }
 
     // The panel writes integrations from its Sync tab; mirror it back so the
@@ -398,7 +453,18 @@ export function installApiBridge(): BridgeHandle {
     const draft = (body.draft ?? {}) as Record<string, unknown>;
     const target = String(body.target ?? "");
     if (target === "caldav") {
-      return json({ ok: false, error: "独立版扩展不内置 CalDAV 客户端（切到 Day Planner API 模式即可使用）" });
+      const config: CaldavConfig = {
+        enabled: true,
+        url: cleanCaldavUrl(typeof draft.url === "string" ? draft.url : settings.caldavUrl),
+        username: typeof draft.username === "string" ? draft.username : settings.caldavUsername,
+        password:
+          typeof draft.password === "string" && draft.password.trim() ? draft.password : settings.caldavPassword,
+        calendarName: typeof draft.calendarName === "string" ? draft.calendarName : settings.caldavCalendarName,
+        reverseReconcile: true,
+        reconcileAllTodos: true,
+      };
+      const probe = await testCaldavConnection(config, nowParts().dateStr, countEventsForDate);
+      return json(probe);
     }
     const config = {
       baseUrl: typeof draft.baseUrl === "string" ? draft.baseUrl : settings.fnsBaseUrl,
@@ -484,7 +550,22 @@ export function installApiBridge(): BridgeHandle {
       return handleTest(body);
     }
     if (rest === "caldav/reconcile") {
-      return json({ ok: true, count: 0, alreadyExcludedCount: 0 });
+      const settingsNow2 = await settingsNow();
+      const date = validDateStr(body.date) ? body.date : nowParts().dateStr;
+      const config = caldavConfigOf(settingsNow2);
+      if (!config.enabled) return json({ ok: true, count: 0, muted: [], deleted: [], skipped: true, reason: "disabled" });
+      const noteContent = (await loadContent(date)) ?? "";
+      const doneKeys: string[] = [];
+      for (const rawLine of noteContent.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        const isDone = line.startsWith("- [x]") || line.startsWith("- [X]");
+        const isCanceled = line.startsWith("- [-]");
+        if (!isDone && !isCanceled) continue;
+        if (!config.reconcileAllTodos && !/^\s*-\s*\[<\]/.test(line)) continue;
+        doneKeys.push(line);
+      }
+      const result = await reconcileCaldav(config, { date, doneKeys });
+      return json(result);
     }
     if (rest.startsWith("font/")) {
       return new Response(null, { status: 404 });

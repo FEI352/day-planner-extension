@@ -33,6 +33,13 @@ export const DEFAULT_SETTINGS: Settings = {
     panelMode: "sidepanel",
     hiddenSites: [],
   },
+  caldavEnabled: false,
+  caldavUrl: "",
+  caldavUsername: "",
+  caldavPassword: "",
+  caldavCalendarName: "",
+  caldavReverseReconcile: true,
+  caldavReconcileAllTodos: true,
   hideDone: false,
   autoRefreshSeconds: 60,
 };

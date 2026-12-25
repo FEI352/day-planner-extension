@@ -1,0 +1,299 @@
+/**
+ * Minimal CalDAV client for the extension (RFC 4791).
+ *
+ * Verbs: PROPFIND (discovery, Depth 0/1), REPORT (`calendar-query`, Depth 1),
+ * GET/PUT/DELETE (single object). Auth: HTTP Basic.
+ *
+ * In an MV3 extension page these methods and the `Depth` header are allowed once
+ * the CalDAV origin is granted via `chrome.permissions.request`; the browser does
+ * not apply page CORS to extension-origin fetches.
+ */
+import type { IcsResource } from "./ics";
+
+export interface CaldavConfig {
+  enabled: boolean;
+  url: string;
+  username: string;
+  password: string;
+  calendarName: string;
+  reverseReconcile: boolean;
+  reconcileAllTodos: boolean;
+}
+
+export interface CaldavFetchResult {
+  collectionUrl: string;
+  resources: IcsResource[];
+}
+
+export interface CaldavTestResult {
+  ok: boolean;
+  status?: number;
+  latencyMs: number;
+  collectionUrl?: string;
+  eventCount?: number;
+  todayCount?: number;
+  error?: string;
+  permissionHint?: boolean;
+}
+
+const COLLECTION_TTL_MS = 10 * 60_000;
+const collectionCache = new Map<string, { url: string; at: number }>();
+
+export function cleanCaldavUrl(raw: string): string {
+  return String(raw ?? "").trim().replace(/\s+/g, "");
+}
+
+export function basicAuthHeader(username: string, password: string): string {
+  const bytes = new TextEncoder().encode(`${username}:${password}`);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `Basic ${btoa(binary)}`;
+}
+
+export function decodeXmlEntities(value: string): string {
+  return String(value ?? "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#13;/g, "\r")
+    .replace(/&#10;/g, "\n")
+    .replace(/&amp;/g, "&");
+}
+
+export function splitXmlResponses(xml: string): string[] {
+  const out: string[] = [];
+  const re = /<(?:[a-z0-9_-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?response>/gi;
+  let m = re.exec(xml);
+  while (m !== null) {
+    out.push(m[1]);
+    m = re.exec(xml);
+  }
+  return out;
+}
+
+export function resolveHref(baseUrl: string, href: string): string {
+  if (!href) return "";
+  try {
+    return new URL(href, baseUrl).toString();
+  } catch {
+    return "";
+  }
+}
+
+function extractFirstTagHref(xml: string, tagLocalName: string): string {
+  const re = new RegExp(`<(?:[a-z0-9_-]+:)?${tagLocalName}\\b[^>]*>([\\s\\S]*?)</(?:[a-z0-9_-]+:)?${tagLocalName}>`, "i");
+  const m = re.exec(xml);
+  if (!m) return "";
+  const hm = /<(?:[a-z0-9_-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?href>/i.exec(m[1]);
+  return hm ? decodeXmlEntities(hm[1].trim()) : "";
+}
+
+function isNetworkError(error: unknown): boolean {
+  return /failed to fetch|networkerror|load failed|err_failed|err_network/i.test(
+    String((error as Error)?.message ?? error),
+  );
+}
+
+function permissionError(error: unknown): Error {
+  const message = isNetworkError(error)
+    ? "CalDAV 连接被浏览器拦截（Failed to fetch）。请先在设置页点「授予访问权限」放行该域名。"
+    : String((error as Error)?.message || error);
+  const wrapped = new Error(message);
+  (wrapped as Error & { permissionHint?: boolean }).permissionHint = isNetworkError(error);
+  return wrapped;
+}
+
+async function propfind(url: string, depth: number, body: string, password: string, username: string): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "PROPFIND",
+      headers: {
+        Authorization: basicAuthHeader(username, password),
+        Depth: String(depth),
+        "Content-Type": "application/xml; charset=utf-8",
+      },
+      body,
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch (error) {
+    throw permissionError(error);
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(`CalDAV 认证失败（HTTP ${response.status}），请检查用户名或应用专用密码。`);
+  }
+  if (!response.ok && response.status !== 207) {
+    throw new Error(`CalDAV PROPFIND 失败（HTTP ${response.status}）`);
+  }
+  return response.text();
+}
+
+/** Resolve the calendar collection URL (handles base URL = calendar, principal hop, home list). */
+export async function discoverCaldavCollection(
+  config: CaldavConfig,
+  password = config.password,
+): Promise<string> {
+  const baseUrl = cleanCaldavUrl(config.url);
+  const username = String(config.username || "").trim();
+  const calendarName = String(config.calendarName || "").trim().toLowerCase();
+  if (!baseUrl || !username || !password) {
+    throw new Error("CalDAV 地址、用户名或密码未填写");
+  }
+  const cacheKey = `${baseUrl}|${username}|${calendarName}`;
+  const cached = collectionCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < COLLECTION_TTL_MS) return cached.url;
+
+  const propfindXml = (inner: string): string =>
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>${inner}</d:prop></d:propfind>`;
+
+  const p0 = await propfind(baseUrl, 0, propfindXml("<d:resourcetype/><d:current-user-principal/>"), password, username);
+  if (/<(?:[a-z0-9_-]+:)?calendar\b/i.test(p0)) {
+    collectionCache.set(cacheKey, { url: baseUrl, at: Date.now() });
+    return baseUrl;
+  }
+
+  const principalHref = extractFirstTagHref(p0, "current-user-principal");
+  const principalUrl = principalHref ? resolveHref(baseUrl, principalHref) : baseUrl;
+  const p1 = await propfind(principalUrl, 0, propfindXml("<c:calendar-home-set/>"), password, username);
+  const homeHref = extractFirstTagHref(p1, "calendar-home-set");
+  const homeUrl = homeHref ? resolveHref(principalUrl, homeHref) : principalUrl;
+
+  const p2 = await propfind(homeUrl, 1, propfindXml("<d:resourcetype/><d:displayname/>"), password, username);
+  const candidates: Array<{ url: string; name: string }> = [];
+  for (const block of splitXmlResponses(p2)) {
+    if (!/<(?:[a-z0-9_-]+:)?calendar\b/i.test(block)) continue;
+    if (/<(?:[a-z0-9_-]+:)?schedule-(?:inbox|outbox)\b/i.test(block)) continue;
+    const hm = /<(?:[a-z0-9_-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?href>/i.exec(block);
+    const dm = /<(?:[a-z0-9_-]+:)?displayname\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?displayname>/i.exec(block);
+    const href = hm ? decodeXmlEntities(hm[1].trim()) : "";
+    const full = resolveHref(homeUrl, href);
+    if (!full) continue;
+    candidates.push({
+      url: full.endsWith("/") ? full : `${full}/`,
+      name: dm ? decodeXmlEntities(dm[1].trim()) : "",
+    });
+  }
+  if (candidates.length === 0) {
+    throw new Error("在 calendar-home-set 下没有找到任何日历集合");
+  }
+  let chosen = candidates[0];
+  if (calendarName) {
+    const exact = candidates.find(
+      (c) => c.name.toLowerCase() === calendarName || c.url.toLowerCase().includes(`/${encodeURIComponent(calendarName)}/`),
+    );
+    if (exact) chosen = exact;
+  }
+  collectionCache.set(cacheKey, { url: chosen.url, at: Date.now() });
+  return chosen.url;
+}
+
+/** REPORT calendar-query with Depth 1, returning href + calendar-data. */
+export async function fetchCaldavResources(config: CaldavConfig): Promise<CaldavFetchResult> {
+  const collectionUrl = await discoverCaldavCollection(config);
+  if (!collectionUrl.endsWith("/")) throw new Error(`CalDAV 集合地址必须以 / 结尾：${collectionUrl}`);
+  const reportBody = `<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop>
+    <d:getetag/>
+    <c:calendar-data/>
+  </d:prop>
+  <c:filter>
+    <c:comp-filter name="VCALENDAR">
+      <c:comp-filter name="VEVENT"/>
+    </c:comp-filter>
+  </c:filter>
+</c:calendar-query>`;
+  let response: Response;
+  try {
+    response = await fetch(collectionUrl, {
+      method: "REPORT",
+      headers: {
+        Authorization: basicAuthHeader(config.username, config.password),
+        Depth: "1",
+        "Content-Type": "application/xml; charset=utf-8",
+      },
+      body: reportBody,
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    throw permissionError(error);
+  }
+  if (!response.ok && response.status !== 207) {
+    throw new Error(`CalDAV REPORT 失败（HTTP ${response.status}）`);
+  }
+  const xml = await response.text();
+  const resources: IcsResource[] = [];
+  for (const block of splitXmlResponses(xml)) {
+    const hm = /<(?:[a-z0-9_-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?href>/i.exec(block);
+    const cd = /<(?:[a-z0-9_-]+:)?calendar-data\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?calendar-data>/i.exec(block);
+    const em = /<(?:[a-z0-9_-]+:)?getetag\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?getetag>/i.exec(block);
+    if (!hm || !cd) continue;
+    const url = resolveHref(collectionUrl, decodeXmlEntities(hm[1].trim()));
+    const ics = decodeXmlEntities(cd[1]).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim();
+    if (url && ics.includes("BEGIN:VEVENT")) {
+      resources.push({ url, etag: em ? decodeXmlEntities(em[1].trim()) : "", ics });
+    }
+  }
+  return { collectionUrl, resources };
+}
+
+export async function putCalendarObject(url: string, ics: string, config: CaldavConfig): Promise<boolean> {
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: {
+      Authorization: basicAuthHeader(config.username, config.password),
+      "Content-Type": "text/calendar; charset=utf-8",
+    },
+    body: ics,
+    signal: AbortSignal.timeout(10_000),
+  });
+  return response.ok;
+}
+
+export async function deleteCalendarObject(url: string, config: CaldavConfig): Promise<boolean> {
+  const response = await fetch(url, {
+    method: "DELETE",
+    headers: { Authorization: basicAuthHeader(config.username, config.password) },
+    signal: AbortSignal.timeout(10_000),
+  });
+  return response.ok || response.status === 404;
+}
+
+/** Real connection probe: discovery + REPORT + count for a given day. */
+export async function testCaldavConnection(
+  config: CaldavConfig,
+  todayKey: string,
+  countForDate: (resources: IcsResource[], date: string) => number,
+): Promise<CaldavTestResult> {
+  const started = Date.now();
+  if (!cleanCaldavUrl(config.url)) {
+    return { ok: false, error: "CalDAV 地址为空", latencyMs: Date.now() - started };
+  }
+  if (!String(config.username || "").trim()) {
+    return { ok: false, error: "CalDAV 用户名为空", latencyMs: Date.now() - started };
+  }
+  if (!config.password) {
+    return { ok: false, error: "CalDAV 应用专用密码为空", latencyMs: Date.now() - started };
+  }
+  try {
+    const { collectionUrl, resources } = await fetchCaldavResources(config);
+    const latencyMs = Date.now() - started;
+    return {
+      ok: true,
+      status: 207,
+      latencyMs,
+      collectionUrl,
+      eventCount: resources.length,
+      todayCount: countForDate(resources, todayKey),
+    };
+  } catch (error) {
+    const hint = Boolean((error as { permissionHint?: boolean }).permissionHint);
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      error: String((error as Error)?.message || error),
+      permissionHint: hint,
+    };
+  }
+}

@@ -621,3 +621,9 @@ input[type="radio"] {
     padding: 12px 14px;
   }
 }
+
+.op-section-divider {
+  height: 1px;
+  margin: 12px 0 6px;
+  background: var(--line);
+}

@@ -34,6 +34,8 @@
 | 样式 | `client.tsx` 内置 263 KB CSS | 原封不动注入，`body[data-ds-dark-theme]` 700 条暗色规则全部生效 |
 | 解析 / 变更 | `dsh-day-planner/index.mjs` | `parseDayWithCaldav` / `computeDayProgress` / 动作处理器移植为同构 TypeScript（`src/dsh-port/server-core.ts`） |
 | 后端 | `api/dsh-day-planner/*` | 浏览器内虚拟后端（`src/dsh-port/api-bridge.ts`），三种模式同一套 UI |
+| CalDAV | `dsh-day-planner/integrations.mjs` | `PROPFIND`/`REPORT`/`PUT`/`DELETE` 客户端 + RRULE 展开器 + EXDATE 注入，移植到 `src/dsh-port/caldav/` |
+| 块引用 | `index.mjs` 的 `resolveEmbedTarget` | 独立版无 vault，改为按日记源解析并缓存（`src/dsh-port/embed-resolver.ts`） |
 
 唯一的 shim 是 Harness 的两个 UI 原语（`Tooltip` / `Button`），以及 `--dsw-alias-*` 设计令牌
 （12 个变量、亮/暗两套，见 `src/dsh-port/dsw-theme.css`）。
@@ -56,7 +58,21 @@
 `endMins` / `durationMins` / `supMins` / `subMins` / `status` / `marker` / `body` / `raw` / `line` /
 `section` / `tags` / `anchor` / `hasEmbed` / `hasAnchor` / `canonicalKey` …
 
-#### FastNoteSync 直连（v0.2.1 修复后）
+#### 原生 CalDAV（v0.3.0）
+
+不再需要 Harness 服务端：本地 / FastNoteSync 模式也会把日历事件融进同一条时间轴。
+
+- **协议**：`PROPFIND`（发现 principal / calendar-home-set，Depth 0/1）→ `REPORT calendar-query`（Depth 1）→ `PUT` / `DELETE`（单事件）；HTTP Basic 认证。
+- **解析**：手写 RFC 5545 子集（无第三方 ICS 依赖），支持 `RRULE` 的 DAILY / WEEKLY(BYDAY) / MONTHLY(BYMONTHDAY) / YEARLY、`COUNT`、`UNTIL`、`EXDATE`、`RECURRENCE-ID` 改期覆盖、全天事件、`DTSTART/DTEND/DURATION`、`TZID` 与 UTC `Z` → UTC+8 日历日换算。
+- **融合**：事件以 `source: "caldav"` 的 `[<]` 条目进入 payload，与日记任务去重（UID / 归一化标题 / 同时刻近义标题三重匹配），并输出 `calOneOffDates` 供「单次日程」筛选。
+- **反向同步**：日记里打勾 `[x]`/`[-]` → 循环事件追加 `EXDATE`（并 bump `DTSTAMP`/`SEQUENCE`），一次性事件直接 `DELETE`；时区按 UTC+8 计算，与服务端完全一致。
+- **权限**：CalDAV 源域名需要在设置页点一次「授予访问权限」（`chrome.permissions.request`），否则会显示可操作的拦截提示；密码只存 `chrome.storage.local`。
+
+### 跨文件块引用（v0.3.0）
+
+`![[2026-12-22#^cal-20261222-5e3c60]]` 现在会在 payload 发出前解析：读取目标日记 → 找到 `^anchor` 行 → 去掉任务语法/时长/锚点 → 以「日期小标签 + 干净文本」渲染；解析结果按目标内容缓存，31 天范围视图不会重复拉取。目标日记缺失、锚点不存在、循环引用或认证失败时降级为 `12-22 · 未找到引用`，绝不把 `[[...]]` 或 `^cal-…` 泄漏给读者。普通 `[[双链|别名]]` 同样只显示可读别名。
+
+### FastNoteSync 直连（v0.2.1 修复后）
 
 | 字段 | 正确填法 | 常见错误 |
 | --- | --- | --- |
@@ -73,7 +89,7 @@
 
 ## 安装
 
-1. 在 Releases 下载 `day-planner-extension-v0.2.1.zip` 并解压；
+1. 在 Releases 下载 `day-planner-extension-v0.3.0.zip` 并解压；
 2. `chrome://extensions` → 开启开发者模式 → **加载已解压的扩展程序** → 选择解压目录；
 3. 任意网页右侧出现悬浮球：**点击**开侧边栏（不支持时自动降级为页内抽屉），**悬停**出快捷操作
    （快速新增 / 在此站点隐藏 / 设置），**拖动**可沿边缘移动并自动吸附；
@@ -104,7 +120,7 @@ npm install
 npm run typecheck   # tsc --noEmit（严格模式；移植文件带 @ts-nocheck）
 npm test            # 50 个测试：解析引擎 / 变更 / API 工具 / 设置页渲染
 npm run build       # esbuild → dist/（图标由 sharp 从 icon.svg 光栅化）
-npm run package     # day-planner-extension-v0.2.1.zip
+npm run package     # day-planner-extension-v0.3.0.zip
 ```
 
 `dist/` 本身就是可直接加载的扩展目录。

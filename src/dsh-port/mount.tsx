@@ -76,21 +76,28 @@ class HostErrorBoundary extends Component<{ children: ReactNode; onError?: (erro
  * next successful request, without touching the Day Planner layout itself.
  */
 function BridgeBanner() {
-  const [message, setMessage] = useState<string | null>(null);
+  const [state, setState] = useState<{ kind: "error" | "warning"; text: string } | null>(null);
   useEffect(() => {
     const onError = (event: Event): void => {
       const detail = (event as CustomEvent<string>).detail;
-      if (detail) setMessage(detail);
+      if (detail) setState({ kind: "error", text: detail });
     };
-    const onOk = (): void => setMessage(null);
+    const onWarning = (event: Event): void => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail) setState({ kind: "warning", text: detail });
+    };
+    const onOk = (): void => setState(null);
     bridgeEvents.addEventListener("dp:error", onError);
+    bridgeEvents.addEventListener("dp:warning", onWarning);
     bridgeEvents.addEventListener("dp:ok", onOk);
     return () => {
       bridgeEvents.removeEventListener("dp:error", onError);
+      bridgeEvents.removeEventListener("dp:warning", onWarning);
       bridgeEvents.removeEventListener("dp:ok", onOk);
     };
   }, []);
-  if (!message) return null;
+  if (!state) return null;
+  const message = state.text;
   const zh = !navigator.language || navigator.language.toLowerCase().startsWith("zh");
   const openSettings = (): void => {
     try {
@@ -100,12 +107,12 @@ function BridgeBanner() {
     }
   };
   return (
-    <div className="dp-host-banner" role="alert">
+    <div className={`dp-host-banner ${state.kind === "warning" ? "is-warning" : ""}`} role="alert">
       <span className="dp-host-banner-text">{message}</span>
       <button type="button" className="dp-host-banner-btn" onClick={openSettings}>
         {zh ? "设置" : "Settings"}
       </button>
-      <button type="button" className="dp-host-banner-close" aria-label="dismiss" onClick={() => setMessage(null)}>
+      <button type="button" className="dp-host-banner-close" aria-label="dismiss" onClick={() => setState(null)}>
         ×
       </button>
     </div>

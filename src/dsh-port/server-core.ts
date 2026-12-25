@@ -10,6 +10,9 @@
  * lines, sub-todos, canonical keys) matches the server payload byte-for-byte.
  */
 
+import type { CaldavEvent } from "./caldav/ics";
+import type { ResolvedText } from "./embed-resolver";
+
 export const MAX_RANGE_DAYS = 31;
 
 export const PLAN_PARSER_REGEX =
@@ -637,7 +640,31 @@ export function computeDayProgress(items: PlanItem[], nowMins: number): DayProgr
   };
 }
 
-export function parseDay(content: string | null, targetDate: string, parts: NowParts, sourcePath: string): DayParseResult {
+/** Port of the server's note-vs-CalDAV duplicate detector. */
+export function caldavEventMatchesNoteItems(ev: CaldavEvent, noteItems: PlanItem[]): boolean {
+  const evUid = String(ev.uid || "").trim().toLowerCase();
+  const evKey = ev.normKey || normalizeCalKey(ev.summary);
+  for (const it of noteItems) {
+    if (evUid && it.rawLine && it.rawLine.toLowerCase().includes(evUid)) return true;
+    const itKey = normalizeCalKey(it.displayText || it.rawLine);
+    if (!evKey || !itKey) continue;
+    if (evKey === itKey) return true;
+    if (evKey.length >= 4 && itKey.length >= 4 && (itKey.includes(evKey) || evKey.includes(itKey))) return true;
+    if (it.rawTime === ev.hhmm && evKey.length >= 3 && itKey.length >= 3) {
+      if (evKey.slice(0, 2) === itKey.slice(0, 2) || evKey.slice(-2) === itKey.slice(-2)) return true;
+    }
+  }
+  return false;
+}
+
+export function parseDay(
+  content: string | null,
+  targetDate: string,
+  parts: NowParts,
+  sourcePath: string,
+  caldav?: { byDate: Record<string, CaldavEvent[]> },
+  resolvedText?: Map<number, ResolvedText>,
+): DayParseResult {
   const todaySgt = parts.dateStr;
   const isToday = targetDate === todaySgt;
   const isPastDay = targetDate < todaySgt;
@@ -753,6 +780,17 @@ export function parseDay(content: string | null, targetDate: string, parts: NowP
   }
 
   for (const item of items) {
+    const preResolved = resolvedText?.get(item.line);
+    if (preResolved) {
+      item.displayHtml = preResolved.html;
+      item.displayText = preResolved.plain;
+      for (const sub of item.subtodos ?? []) {
+        const sres = resolveTaskText(sub.text);
+        sub.displayHtml = sres.html;
+        sub.displayText = sres.plain;
+      }
+      continue;
+    }
     try {
       const res = resolveTaskText(item.text);
       item.displayHtml = res.html;
@@ -785,6 +823,66 @@ export function parseDay(content: string | null, targetDate: string, parts: NowP
     else if (ancMatch) cKey = `ref::${sourcePath}#${ancMatch[1]}`.toLowerCase();
     else if (!item.isRecurring && item.hasCaldav && nk.length >= 4) cKey = `cal1::${nk}`;
     item.canonicalKey = cKey;
+  }
+
+  // Merge CalDAV events for this day (same rules as parseDayWithCaldav).
+  if (caldav?.byDate) {
+    const dayEvents = caldav.byDate[targetDate] ?? [];
+    const noteItemsOnly = items.filter((it) => !it.isEnd);
+    let synthIdx = 0;
+    const toAppend: PlanItem[] = [];
+    for (const ev of dayEvents) {
+      if (hasNote && caldavEventMatchesNoteItems(ev, noteItemsOnly)) continue;
+      synthIdx += 1;
+      const supLabel = ev.durationMins > 0 ? `${ev.durationMins}m` : "";
+      const summary = ev.summary || "";
+      const rawLine = `- [<] ${ev.hhmm} ${summary}${supLabel ? ` <sup>${supLabel}</sup>` : ""}`;
+      toAppend.push({
+        date: targetDate,
+        source: "caldav",
+        caldavUid: ev.uid || "",
+        isRecurring: Boolean(ev.isRecurring),
+        isAllDay: Boolean(ev.isAllDay),
+        line: -synthIdx,
+        rawLine,
+        rawBlock: rawLine,
+        section: "CalDAV",
+        status: "<",
+        statusWord: "CAL",
+        rawTime: ev.hhmm,
+        endTime: null,
+        startMins: ev.startMins ?? (Number(ev.hhmm.slice(0, 2)) * 60 + Number(ev.hhmm.slice(3, 5))),
+        supLabel,
+        subLabel: "",
+        supMins: ev.durationMins || 0,
+        subMins: 0,
+        durationMins: Math.max(ev.durationMins || 15, 5),
+        isBreak: false,
+        isEnd: false,
+        isPast: isPastDay || (isToday && (Number(ev.hhmm.slice(0, 2)) * 60 + Number(ev.hhmm.slice(3, 5))) < parts.minsOfDay),
+        isCurrent: false,
+        isLoopEligible: LOOP_ELIGIBLE_RE.test(summary),
+        hasCaldav: true,
+        hasEmbed: summary.includes("![["),
+        hasAnchor: false,
+        text: summary,
+        displayHtml: "",
+        displayText: summary,
+        auditLines: [],
+      });
+    }
+    for (const item of toAppend) {
+      try {
+        const res = resolveTaskText(item.text);
+        item.displayHtml = res.html;
+        item.displayText = res.plain;
+      } catch {
+        item.displayHtml = escapeHtml(item.text);
+        item.displayText = item.text;
+      }
+      item.canonicalKey = item.isRecurring ? `cal::${normalizeCalKey(item.text)}` : `cal1::${normalizeCalKey(item.text)}`;
+    }
+    items.push(...toAppend);
   }
 
   for (const item of items) populateItemTags(item);

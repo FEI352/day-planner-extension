@@ -28,6 +28,7 @@ import type {
   Settings,
   ThemeName,
 } from "../shared/types";
+import { countEventsForDate, testCaldavConnection } from "../dsh-port/caldav";
 import { dirFromNotePath, probeFastNoteSync } from "../dsh-port/fns-client";
 import { fnsConfigWarnings } from "../dsh-port/fns-warnings";
 import { Icon } from "../sidepanel/icons";
@@ -108,7 +109,14 @@ export default function OptionsApp() {
 
   const lang = settings.language;
   const today = nowLocalParts().date;
-  const remoteTarget = settings.mode === "day-planner-api" ? settings.apiBaseUrl : settings.fnsBaseUrl;
+  const remoteTarget =
+    settings.mode === "day-planner-api"
+      ? settings.apiBaseUrl
+      : settings.mode === "fastnotesync"
+        ? settings.fnsBaseUrl
+        : settings.caldavEnabled
+          ? settings.caldavUrl
+          : "";
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -222,6 +230,39 @@ export default function OptionsApp() {
       } else {
         setTestResult(await testConnection(settings));
       }
+    } finally {
+      setTesting(false);
+    }
+  }, [lang, settings, today]);
+
+  const handleCaldavTest = useCallback(async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await testCaldavConnection(
+        {
+          enabled: true,
+          url: settings.caldavUrl,
+          username: settings.caldavUsername,
+          password: settings.caldavPassword,
+          calendarName: settings.caldavCalendarName,
+          reverseReconcile: true,
+          reconcileAllTodos: true,
+        },
+        today,
+        countEventsForDate,
+      );
+      setTestResult(
+        result.ok
+          ? {
+              ok: true,
+              message: `HTTP ${result.status ?? 207} · ${result.latencyMs}ms · ${result.eventCount ?? 0} events · today ${result.todayCount ?? 0} · ${result.collectionUrl ?? ""}`,
+            }
+          : {
+              ok: false,
+              message: `${result.error ?? "unknown error"}${result.permissionHint ? ` — ${t("settings.permissionNeeded", lang)}` : ""}`,
+            },
+      );
     } finally {
       setTesting(false);
     }
@@ -421,6 +462,84 @@ export default function OptionsApp() {
               <p className="op-hint">
                 GET <code>/api/note</code> · POST <code>/api/note</code> · {resolvedPath}
               </p>
+            </div>
+          ) : null}
+
+          <div className="op-section-divider" />
+          <div className="op-toggle-row">
+            <span>{t("settings.caldav.enabled", lang)}</span>
+            <button
+              type="button"
+              className={`op-switch ${settings.caldavEnabled ? "is-on" : ""}`}
+              role="switch"
+              aria-checked={settings.caldavEnabled}
+              onClick={() => void patch({ caldavEnabled: !settings.caldavEnabled })}
+            />
+          </div>
+          {settings.caldavEnabled ? (
+            <div className="op-fields">
+              <TextSetting
+                id="op-caldav-url"
+                label={t("settings.caldav.url", lang)}
+                value={settings.caldavUrl}
+                placeholder="https://calendar.example.com/dav/calendars/user/default/"
+                onChange={(value) => void patch({ caldavUrl: value })}
+              />
+              <div className="op-field-row">
+                <TextSetting
+                  id="op-caldav-user"
+                  label={t("settings.caldav.username", lang)}
+                  value={settings.caldavUsername}
+                  placeholder="user@example.com"
+                  onChange={(value) => void patch({ caldavUsername: value })}
+                />
+                <TextSetting
+                  id="op-caldav-pass"
+                  label={t("settings.caldav.password", lang)}
+                  value={settings.caldavPassword}
+                  placeholder="app password"
+                  type="password"
+                  onChange={(value) => void patch({ caldavPassword: value })}
+                />
+              </div>
+              <TextSetting
+                id="op-caldav-cal"
+                label={t("settings.caldav.calendarName", lang)}
+                value={settings.caldavCalendarName}
+                placeholder="default"
+                onChange={(value) => void patch({ caldavCalendarName: value })}
+              />
+              <div className="op-toggle-row">
+                <span>{t("settings.caldav.reverseReconcile", lang)}</span>
+                <button
+                  type="button"
+                  className={`op-switch ${settings.caldavReverseReconcile ? "is-on" : ""}`}
+                  role="switch"
+                  aria-checked={settings.caldavReverseReconcile}
+                  onClick={() => void patch({ caldavReverseReconcile: !settings.caldavReverseReconcile })}
+                />
+              </div>
+              <div className="op-toggle-row">
+                <span>{t("settings.caldav.reconcileAll", lang)}</span>
+                <button
+                  type="button"
+                  className={`op-switch ${settings.caldavReconcileAllTodos ? "is-on" : ""}`}
+                  role="switch"
+                  aria-checked={settings.caldavReconcileAllTodos}
+                  onClick={() => void patch({ caldavReconcileAllTodos: !settings.caldavReconcileAllTodos })}
+                />
+              </div>
+              <p className="op-hint">{t("settings.caldav.hint", lang)}</p>
+              <div className="op-actions">
+                <button type="button" className="op-btn" onClick={() => void handleGrant()}>
+                  <Icon name="external" size={13} />
+                  {granted ? t("settings.connOk", lang) : t("action.grant", lang)}
+                </button>
+                <button type="button" className="op-btn" onClick={() => void handleCaldavTest()} disabled={testing}>
+                  <Icon name="refresh" size={13} />
+                  {testing ? t("settings.testing", lang) : t("settings.caldav.test", lang)}
+                </button>
+              </div>
             </div>
           ) : null}
 

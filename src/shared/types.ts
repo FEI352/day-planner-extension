@@ -115,6 +115,14 @@ export interface Settings {
   fnsVault: string;
   /** Path template, supports {{YYYY-MM-DD}} / {{YYYY}} / {{MM}} / {{DD}}. */
   fnsNotePath: string;
+  /** Optional native CalDAV calendar fusion. */
+  caldavEnabled: boolean;
+  caldavUrl: string;
+  caldavUsername: string;
+  caldavPassword: string;
+  caldavCalendarName: string;
+  caldavReverseReconcile: boolean;
+  caldavReconcileAllTodos: boolean;
   ball: BallSettings;
   hideDone: boolean;
   /** 0 disables the timer. */
