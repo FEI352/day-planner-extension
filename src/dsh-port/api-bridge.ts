@@ -416,6 +416,9 @@ export function installApiBridge(): BridgeHandle {
     if (typeof incoming.baseUrl === "string") patch.fnsBaseUrl = incoming.baseUrl.trim();
     if (typeof incoming.fallbackUrl === "string") patch.fnsFallbackUrl = incoming.fallbackUrl.trim();
     if (typeof incoming.vault === "string") patch.fnsVault = incoming.vault.trim();
+    if (incoming.calendarName === "default") {
+      // "default" is the UI's "choose automatically" placeholder, not a name.
+    }
     if (typeof incoming.dailyNoteDir === "string" && incoming.dailyNoteDir.trim()) {
       const dir = incoming.dailyNoteDir.trim().replace(/^\/+|\/+$/g, "");
       patch.fnsNotePath = `${dir}/{{YYYY-MM-DD}}.md`;
@@ -434,7 +437,16 @@ export function installApiBridge(): BridgeHandle {
     if (caldavIn && typeof caldavIn === "object") {
       const caldavPatch: Partial<Settings> = {};
       if (typeof caldavIn.enabled === "boolean") caldavPatch.caldavEnabled = caldavIn.enabled;
-      if (typeof caldavIn.url === "string") caldavPatch.caldavUrl = cleanCaldavUrl(caldavIn.url);
+      if (typeof caldavIn.url === "string") {
+        const incomingUrl = cleanCaldavUrl(caldavIn.url);
+        if (incomingUrl) {
+          caldavPatch.caldavUrl = incomingUrl;
+          caldavPatch.caldavCollectionUrl = incomingUrl;
+        } else if (caldavIn.clearUrl === true) {
+          caldavPatch.caldavUrl = "";
+          caldavPatch.caldavCollectionUrl = "";
+        }
+      }
       if (typeof caldavIn.username === "string") caldavPatch.caldavUsername = caldavIn.username.trim();
       if (typeof caldavIn.email === "string") {
         caldavPatch.caldavEmail = caldavIn.email.trim();
@@ -463,18 +475,37 @@ export function installApiBridge(): BridgeHandle {
     const draft = (body.draft ?? {}) as Record<string, unknown>;
     const target = String(body.target ?? "");
     if (target === "caldav") {
+      const draftUrl = typeof draft.url === "string" ? cleanCaldavUrl(draft.url) : "";
       const config: CaldavConfig = {
         enabled: true,
-        url: cleanCaldavUrl(typeof draft.url === "string" ? draft.url : settings.caldavUrl),
-        username: typeof draft.username === "string" ? draft.username : settings.caldavUsername,
+        url: draftUrl || cleanCaldavUrl(settings.caldavCollectionUrl || settings.caldavUrl),
+        collectionUrl: draftUrl || cleanCaldavUrl(settings.caldavCollectionUrl) || undefined,
+        username:
+          (typeof draft.username === "string" && draft.username.trim()) || settings.caldavEmail || settings.caldavUsername,
         password:
           typeof draft.password === "string" && draft.password.trim() ? draft.password : settings.caldavPassword,
         calendarName: typeof draft.calendarName === "string" ? draft.calendarName : settings.caldavCalendarName,
+        serverBase: typeof draft.serverBase === "string" ? draft.serverBase : settings.caldavServerBase,
         reverseReconcile: true,
         reconcileAllTodos: true,
       };
       const probe = await testCaldavConnection(config, nowParts().dateStr, countEventsForDate);
-      return json(probe);
+      if (probe.ok && probe.collectionUrl) {
+        const patch: Partial<Settings> = { caldavCollectionUrl: probe.collectionUrl, caldavUrl: probe.collectionUrl };
+        if (!settings.caldavUsername && config.username) patch.caldavUsername = config.username;
+        if (!settings.caldavEmail && config.username.includes("@")) patch.caldavEmail = config.username;
+        if (probe.serverBase) patch.caldavServerBase = probe.serverBase;
+        const chosen = probe.calendars?.find((c) => c.url === probe.collectionUrl);
+        if (!settings.caldavCalendarName && chosen?.displayName) patch.caldavCalendarName = chosen.displayName;
+        await saveSettings(patch);
+        bridgeEvents.dispatchEvent(new CustomEvent("dp:ok"));
+      }
+      return json({
+        ...probe,
+        // the panel shows this number as "events"; report today's count
+        eventCount: probe.todayCount ?? probe.eventCount ?? 0,
+        calendarName: probe.calendars?.find((c) => c.url === probe.collectionUrl)?.displayName ?? "",
+      });
     }
     const config = {
       baseUrl: typeof draft.baseUrl === "string" ? draft.baseUrl : settings.fnsBaseUrl,

@@ -34,6 +34,8 @@ export interface CaldavConfig {
   reconcileAllTodos: boolean;
   /** Resolved collection URL; skips discovery when present. */
   collectionUrl?: string;
+  /** Optional explicit server base used during discovery. */
+  serverBase?: string;
 }
 
 export interface CaldavFetchResult {
@@ -48,6 +50,9 @@ export interface CaldavTestResult {
   collectionUrl?: string;
   eventCount?: number;
   todayCount?: number;
+  calendars?: CaldavCalendar[];
+  serverBase?: string;
+  attempts?: string[];
   error?: string;
   permissionHint?: boolean;
 }
@@ -71,8 +76,14 @@ export async function caldavHttp(
   init: { method: string; headers?: Record<string, string>; body?: string },
 ): Promise<CaldavHttpResult> {
   const headers = init.headers ?? {};
+  let canUseWorker = false;
   try {
-    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+    canUseWorker = typeof chrome !== "undefined" && typeof chrome.runtime?.sendMessage === "function";
+  } catch {
+    canUseWorker = false;
+  }
+  if (canUseWorker) {
+    try {
       const response = (await chrome.runtime.sendMessage({
         type: "CALDAV_FETCH",
         url,
@@ -83,11 +94,17 @@ export async function caldavHttp(
       if (response?.ok && typeof response.status === "number") {
         return { status: response.status, text: response.text ?? "", url: response.url ?? url };
       }
-      if (response?.error) throw new Error(response.error);
+      if (response?.error && !/Receiving end does not exist|Could not establish connection/i.test(response.error)) {
+        throw new Error(response.error);
+      }
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error);
+      // Only a channel-level failure falls back to a direct fetch; real errors
+      // bubble up so the user sees the server's status code.
+      if (!/Receiving end does not exist|Could not establish connection|message port closed/i.test(message)) {
+        throw error;
+      }
     }
-  } catch (error) {
-    const message = String((error as Error)?.message ?? error);
-    if (!/Receiving end does not exist|Could not establish connection/i.test(message)) throw error;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -109,8 +126,8 @@ export function describeCaldavError(error: unknown, attempted: string[]): string
   if (/failed to fetch|networkerror|load failed|err_failed|err_network/i.test(raw)) {
     return `无法连接服务器，检查地址或先点「授予访问权限」${where}`;
   }
-  if (/\b401\b/.test(raw)) return `账号或应用专用密码不正确${where}`;
-  if (/\b403\b/.test(raw)) return `该账号没有日历权限${where}`;
+  if (/\b401\b/.test(raw)) return `账号或应用专用密码不正确（HTTP 401）${where}`;
+  if (/\b403\b/.test(raw)) return `该账号没有日历权限（HTTP 403）${where}`;
   if (/\b404\b/.test(raw)) return `找不到日历集合，正在尝试自动发现${where}`;
   if (/\b405\b/.test(raw)) return `该地址不是日历集合（不支持 REPORT）${where}`;
   return `${raw}${where}`;
@@ -346,17 +363,38 @@ export async function testCaldavConnection(
   countForDate: (resources: IcsResource[], date: string) => number,
 ): Promise<CaldavTestResult> {
   const started = Date.now();
-  if (!cleanCaldavUrl(config.url)) {
-    return { ok: false, error: "CalDAV 地址为空", latencyMs: Date.now() - started };
-  }
-  if (!String(config.username || "").trim()) {
-    return { ok: false, error: "CalDAV 用户名为空", latencyMs: Date.now() - started };
+  const username = String(config.username || "").trim();
+  const explicit = cleanCaldavUrl(config.collectionUrl || config.url);
+  if (!username) {
+    return { ok: false, error: "请填写邮箱或 CalDAV 地址", latencyMs: Date.now() - started };
   }
   if (!config.password) {
-    return { ok: false, error: "CalDAV 应用专用密码为空", latencyMs: Date.now() - started };
+    return { ok: false, error: "请填写应用专用密码", latencyMs: Date.now() - started };
   }
+
+  // Blank URL + email → run the same discovery chain the options page uses.
+  let target = explicit;
+  let discovered: CaldavDiscoveryResult | null = null;
+  if (!target) {
+    if (!username.includes("@")) {
+      return { ok: false, error: "未填写 CalDAV 地址时，请把邮箱填在账号里以便自动发现", latencyMs: Date.now() - started };
+    }
+    discovered = await discoverCalendars({ email: username, password: config.password, serverBase: config.serverBase });
+    if (!discovered.ok || !discovered.collectionUrl) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: discovered.error,
+        attempts: discovered.attempts,
+        calendars: discovered.calendars,
+        serverBase: discovered.serverBase,
+      };
+    }
+    target = discovered.collectionUrl;
+  }
+  const effective: CaldavConfig = { ...config, url: target, collectionUrl: target };
   try {
-    const { collectionUrl, resources } = await fetchCaldavResources(config);
+    const { collectionUrl, resources } = await fetchCaldavResources(effective);
     const latencyMs = Date.now() - started;
     return {
       ok: true,
@@ -365,13 +403,16 @@ export async function testCaldavConnection(
       collectionUrl,
       eventCount: resources.length,
       todayCount: countForDate(resources, todayKey),
+      calendars: discovered?.calendars,
+      serverBase: discovered?.serverBase ?? undefined,
+      attempts: discovered?.attempts,
     };
   } catch (error) {
     const hint = Boolean((error as { permissionHint?: boolean }).permissionHint);
     return {
       ok: false,
       latencyMs: Date.now() - started,
-      error: String((error as Error)?.message || error),
+      error: describeCaldavError(error, discovered?.attempts ?? (target ? [target] : [])),
       permissionHint: hint,
     };
   }
@@ -445,6 +486,7 @@ export async function discoverCalendars(input: {
     return { ok: false, serverBase: "", calendars: [], attempts, error: "请填写邮箱地址（或手动指定服务器地址）" };
   }
   let authError = "";
+  let lastError: unknown = null;
 
   for (const origin of origins) {
     const entries = [`${origin}/.well-known/caldav`, `${origin}/`];
@@ -454,11 +496,12 @@ export async function discoverCalendars(input: {
       let entryXml: string;
       try {
         const res = await propfindXml(entry, 0, PROPFIND_DISCOVERY, password, username);
-        if (res.status === 401) { authError = "账号或应用专用密码不正确"; continue; }
-        if (res.status === 403) { authError = "该账号没有日历权限"; continue; }
+        if (res.status === 401) { authError = "账号或应用专用密码不正确（HTTP 401）"; continue; }
+        if (res.status === 403) { authError = "该账号没有日历权限（HTTP 403）"; continue; }
         if (res.status !== 207 && res.status !== 200) continue;
         entryXml = res.text;
-      } catch {
+      } catch (error) {
+        lastError = error;
         continue;
       }
       const entryBase = entry;
@@ -508,6 +551,6 @@ export async function discoverCalendars(input: {
     serverBase: "",
     calendars: [],
     attempts,
-    error: authError || describeCaldavError(new Error("no calendars"), attempts),
+    error: authError || describeCaldavError(lastError ?? new Error("找不到日历集合，正在尝试自动发现"), attempts),
   };
 }

@@ -16321,11 +16321,26 @@ function DayPlannerBody({
                             ...(caldavPassInput.trim() ? { password: caldavPassInput.trim() } : {}),
                           })
                             .then((r) => {
+                              // Standalone port: an empty URL triggers server-side discovery,
+                              // so surface the resolved collection and keep it saving.
+                              if (r.ok && r.collectionUrl && !caldavUrl.trim()) {
+                                setCaldavUrl(r.collectionUrl);
+                                void saveServerIntegrations({
+                                  caldav: {
+                                    enabled: caldavEnabled,
+                                    url: r.collectionUrl,
+                                    username: caldavUser,
+                                    calendarName: r.calendarName || caldavName,
+                                  },
+                                }).then((saved) => {
+                                  if (saved.ok && saved.config) setIntegMeta(saved.config);
+                                });
+                              }
                               setCalTestState({
                                 busy: false,
                                 ok: r.ok,
                                 text: r.ok
-                                  ? `✓ OK (${r.latencyMs}ms) · ${r.eventCount} events`
+                                  ? `✓ OK (${r.latencyMs}ms) · ${r.eventCount} events${r.collectionUrl ? ` · ${r.collectionUrl}` : ""}`
                                   : `✕ ${r.error || "Failed"}`,
                               });
                             })

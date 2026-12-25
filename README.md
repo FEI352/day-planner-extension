@@ -66,7 +66,7 @@
 
 #### 原生 CalDAV（v0.3.1：只要邮箱 + 密码）
 
-默认视图只有两个输入框：**邮箱** 和 **应用专用密码**，点一次「发现并连接」。
+默认视图只有两个输入框：**邮箱** 和 **应用专用密码**，点一次「发现并连接」。面板内的 CalDAV 卡片同样支持留空地址：点「测试连接」时会先用邮箱自动发现，成功后把真实集合 URL 写回输入框并持久化。
 
 - **自动发现**：未填服务器地址时，按域依次尝试 `https://<domain>/.well-known/caldav`、`mail.<domain>`、`dav.<domain>`、`caldav.<domain>`，再退回各 origin 根路径的 `PROPFIND`；找到后沿 `current-user-principal` → `calendar-home-set` 取到集合，`Depth: 1` 枚举日历并只保留支持 **VEVENT** 的集合。
 - **记住结果**：解析出的服务器与集合 URL 存入 `chrome.storage.local`，下次启动直接使用；换密码或点「重新发现」才会重跑。手动 URL 在「高级设置」里，发现成功后会预填。
@@ -97,7 +97,7 @@
 
 ## 安装
 
-1. 在 Releases 下载 `day-planner-extension-v0.3.2.zip` 并解压；
+1. 在 Releases 下载 `day-planner-extension-v0.3.3.zip` 并解压；
 2. `chrome://extensions` → 开启开发者模式 → **加载已解压的扩展程序** → 选择解压目录；
 3. 任意网页右侧出现悬浮球：**点击**开侧边栏（不支持时自动降级为页内抽屉），**悬停**出快捷操作
    （快速新增 / 在此站点隐藏 / 设置），**拖动**可沿边缘移动并自动吸附；
@@ -128,7 +128,7 @@ npm install
 npm run typecheck   # tsc --noEmit（严格模式；移植文件带 @ts-nocheck）
 npm test            # 50 个测试：解析引擎 / 变更 / API 工具 / 设置页渲染
 npm run build       # esbuild → dist/（图标由 sharp 从 icon.svg 光栅化）
-npm run package     # day-planner-extension-v0.3.2.zip
+npm run package     # day-planner-extension-v0.3.3.zip
 ```
 
 `dist/` 本身就是可直接加载的扩展目录。
