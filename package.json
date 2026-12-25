@@ -1,0 +1,31 @@
+{
+  "name": "day-planner-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone MV3 browser extension featuring an Immersive Translate-style draggable floating ball that opens a Day Planner side panel.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "icons": "node icons.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node build.mjs",
+    "package": "node package.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.304",
+    "@types/node": "^22.10.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.24.2",
+    "fflate": "^0.8.2",
+    "jsdom": "^25.0.1",
+    "sharp": "^0.33.5",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  }
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="dp-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+    <linearGradient id="dp-sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#dp-bg)"/>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#dp-sheen)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M44 26v14"/>
+    <path d="M84 26v14"/>
+    <rect x="28" y="34" width="72" height="66" rx="14" fill="rgba(255,255,255,0.12)"/>
+    <path d="M28 54h72"/>
+    <path d="m49 77 10 10 21-22" stroke-width="7.5"/>
+  </g>
+</svg>

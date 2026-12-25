@@ -1,0 +1,197 @@
+import type { Language } from "./types";
+
+/**
+ * Minimal two-locale dictionary. Key → [zh, en].
+ * Adding a language means appending a column here and to `Language`.
+ */
+const DICT: Record<string, [string, string]> = {
+  "app.title": ["日程计划", "Day Planner"],
+  "app.subtitle": ["悬浮球 · 侧边栏", "Floating ball · Side panel"],
+  "tab.axis": ["时间轴", "Timeline"],
+  "tab.list": ["列表", "List"],
+  "tab.add": ["新增", "Add"],
+  "tab.settings": ["设置", "Settings"],
+  "action.refresh": ["刷新", "Refresh"],
+  "action.close": ["关闭", "Close"],
+  "action.save": ["保存", "Save"],
+  "action.cancel": ["取消", "Cancel"],
+  "action.delete": ["删除", "Delete"],
+  "action.test": ["测试连接", "Test connection"],
+  "action.grant": ["授予访问权限", "Grant access"],
+  "action.export": ["导出", "Export"],
+  "action.import": ["导入", "Import"],
+  "action.openOptions": ["打开完整设置", "Open full options"],
+  "action.theme": ["切换主题", "Cycle theme"],
+  "action.hideDone": ["隐藏已完成", "Hide done"],
+  "action.showDone": ["显示已完成", "Show done"],
+  "action.jumpNow": ["回到当前时间", "Jump to now"],
+  "action.add": ["添加", "Add"],
+  "action.open": ["打开面板", "Open panel"],
+  "state.loading": ["载入中…", "Loading…"],
+  "state.empty": ["今天还没有任务", "No tasks for this day"],
+  "state.emptyHint": [
+    "切换到「新增」创建第一条任务，或打开设置连接数据源。",
+    "Use the Add tab to create the first task, or connect a data source in settings.",
+  ],
+  "state.error": ["出错了", "Something went wrong"],
+  "state.never": ["从未", "Never"],
+  "rail.timeline": ["时间轴", "Timeline"],
+  "rail.list": ["列表", "List"],
+  "rail.add": ["新增", "Quick add"],
+  "rail.settings": ["设置", "Settings"],
+  "list.search": ["搜索任务", "Search tasks"],
+  "list.filter.all": ["全部", "All"],
+  "list.filter.todo": ["待办", "To do"],
+  "list.filter.doing": ["进行中", "Doing"],
+  "list.filter.done": ["已完成", "Done"],
+  "list.filter.postponed": ["已延后", "Postponed"],
+  "list.showSubtasks": ["显示子任务", "Show subtasks"],
+  "list.count": ["{n} 项", "{n} items"],
+  "add.title": ["任务标题", "Task title"],
+  "add.titlePlaceholder": ["例如：整理周报提纲", "e.g. Draft the weekly outline"],
+  "add.time": ["开始时间", "Start time"],
+  "add.duration": ["预计时长（分钟）", "Estimate (minutes)"],
+  "add.section": ["分组（可选）", "Section (optional)"],
+  "add.raw": ["直接粘贴 Markdown 行", "Paste a raw Markdown line"],
+  "add.rawToggle": ["高级：原始 Markdown", "Advanced: raw Markdown"],
+  "add.submit": ["加入日程", "Add to plan"],
+  "add.done": ["已添加", "Added"],
+  "settings.dataSource": ["数据源", "Data source"],
+  "settings.mode.local": ["本地演示 / Markdown", "Local demo / Markdown"],
+  "settings.mode.api": ["Day Planner API", "Day Planner API"],
+  "settings.mode.fns": ["FastNoteSync 直连", "FastNoteSync direct"],
+  "settings.modeHint.local": [
+    "无需服务器，数据保存在浏览器本地存储里。",
+    "No server needed, notes live in browser local storage.",
+  ],
+  "settings.modeHint.api": [
+    "连接自建的 Day Planner HTTP 接口。",
+    "Connect to a self-hosted Day Planner HTTP endpoint.",
+  ],
+  "settings.modeHint.fns": [
+    "直接读写 FastNoteSync 笔记库中的日记文件。",
+    "Read and write the daily note directly in a FastNoteSync vault.",
+  ],
+  "settings.apiBaseUrl": ["接口地址", "API base URL"],
+  "settings.apiToken": ["访问令牌", "Access token"],
+  "settings.fnsBaseUrl": ["FastNoteSync 地址", "FastNoteSync base URL"],
+  "settings.fnsToken": ["访问令牌", "Access token"],
+  "settings.fnsVault": ["笔记库名称", "Vault name"],
+  "settings.fnsNotePath": ["日记路径模板", "Daily note path template"],
+  "settings.ball.title": ["悬浮球", "Floating ball"],
+  "settings.ball.enabled": ["在网页上显示悬浮球", "Show the floating ball on web pages"],
+  "settings.ball.hoverMenu": ["悬停时显示快捷菜单", "Show the quick menu on hover"],
+  "settings.ball.size": ["悬浮球大小", "Ball size"],
+  "settings.ball.opacity": ["不透明度", "Opacity"],
+  "settings.ball.panelMode": ["点击后打开", "Open on click"],
+  "settings.ball.panelMode.sidepanel": ["浏览器侧边栏", "Browser side panel"],
+  "settings.ball.panelMode.drawer": ["页面内抽屉", "In-page drawer"],
+  "settings.ball.hidden": ["已隐藏的站点", "Hidden sites"],
+  "settings.ball.hiddenEmpty": ["还没有隐藏任何站点。", "No hidden sites yet."],
+  "settings.ball.addSite": ["隐藏当前站点", "Hide on this site"],
+  "settings.appearance": ["外观", "Appearance"],
+  "settings.language": ["语言", "Language"],
+  "settings.theme": ["主题", "Theme"],
+  "settings.theme.light": ["明亮", "Light"],
+  "settings.theme.paper": ["纸感", "Paper"],
+  "settings.theme.dark": ["暗色", "Dark"],
+  "settings.hideDone": ["默认隐藏已完成任务", "Hide completed tasks by default"],
+  "settings.autoRefresh": ["自动刷新间隔（秒，0 为关闭）", "Auto refresh (seconds, 0 = off)"],
+  "settings.localNotes": ["本地 Markdown", "Local Markdown"],
+  "settings.localNotesHint": [
+    "这里的笔记只保存在此浏览器中，可随时导出备份。",
+    "These notes only live in this browser; export any time to back them up.",
+  ],
+  "settings.localPlaceholder": ["选择日期后开始编辑…", "Pick a date to start editing…"],
+  "settings.saved": ["已保存", "Saved"],
+  "settings.testing": ["正在测试…", "Testing…"],
+  "settings.connOk": ["连接成功", "Connected"],
+  "settings.connFail": ["连接失败", "Connection failed"],
+  "settings.permissionHint": [
+    "跨域访问需要在扩展权限中允许目标站点。",
+    "Cross-origin access needs the target site granted as an extension permission.",
+  ],
+  "settings.about": ["关于", "About"],
+  "settings.aboutBody": [
+    "Day Planner 是一个独立的 MV3 扩展：网页边缘的悬浮球点击后打开侧边栏，用 Obsidian Day Planner 语法读写日程。",
+    "Day Planner is a standalone MV3 extension: click the edge floating ball to open a side panel that reads and writes plans using Obsidian Day Planner syntax.",
+  ],
+  "settings.version": ["版本", "Version"],
+  "stats.today": ["今日进度", "Today"],
+  "stats.done": ["已完成", "done"],
+  "stats.planned": ["计划", "planned"],
+  "toast.copied": ["已复制", "Copied"],
+  "toast.taskAdded": ["任务已添加", "Task added"],
+  "toast.taskDone": ["任务已完成", "Task completed"],
+  "toast.taskReopened": ["任务已重新打开", "Task reopened"],
+  "toast.writeBlocked": [
+    "当前数据源只读，请改用本地或 FastNoteSync 模式。",
+    "This data source is read-only. Switch to local or FastNoteSync mode.",
+  ],
+  "status.todo": ["待办", "To do"],
+  "status.doing": ["进行中", "Doing"],
+  "status.done": ["已完成", "Done"],
+  "status.postponed": ["已延后", "Postponed"],
+  "status.fixed": ["固定日程", "Fixed"],
+  "status.important": ["重要", "Important"],
+  "status.question": ["待确认", "Question"],
+  "status.cancelled": ["已取消", "Cancelled"],
+  "ball.open": ["打开日程计划", "Open Day Planner"],
+  "ball.add": ["快速新增", "Quick add"],
+  "ball.hideSite": ["在此站点隐藏", "Hide on this site"],
+  "ball.settings": ["设置", "Settings"],
+  "ball.hiddenToast": ["已在此站点隐藏悬浮球", "Floating ball hidden on this site"],
+  "drawer.title": ["日程计划", "Day Planner"],
+  "common.untitled": ["（无标题）", "(untitled)"],
+  "axis.subtasks": ["{n} 个子任务", "{n} subtasks"],
+  "axis.unscheduled": ["未排时间", "Unscheduled"],
+  "action.doing": ["标记进行中", "Mark in progress"],
+  "action.postpone": ["延后", "Postpone"],
+  "action.sortTime": ["按时间排序", "Sort by time"],
+  "action.sortSup": ["按预计时长排序", "Sort by estimate"],
+  "toast.taskDoing": ["已标记为进行中", "Marked as in progress"],
+  "toast.postponed": ["已标记为延后", "Marked as postponed"],
+  "toast.sortedTime": ["已按时间排序", "Sorted chronologically"],
+  "toast.sortedSup": ["已按预计时长排序", "Sorted by estimate"],
+  "add.sectionNone": ["不指定分组", "No section"],
+  "add.fixed": ["固定日程（占用时间段）", "Fixed event (blocks time)"],
+  "settings.remoteHint": [
+    "接口地址与访问令牌请在完整设置页填写。",
+    "Fill in the endpoint and token on the full options page.",
+  ],
+  "settings.lastUpdated": ["{time} 更新", "updated {time}"],
+  "stats.scheduled": ["已排期", "scheduled"],
+  "settings.insertTemplate": ["插入示例模板", "Insert sample template"],
+  "settings.apiActionHint": [
+    "写入时优先调用动作接口，失败后回退为整篇写入。",
+    "Writes prefer the action endpoint, then fall back to a full note write.",
+  ],
+  "rail.hideDone": ["隐藏完成", "Hide done"],
+  "rail.options": ["选项", "Options"],
+  "settings.noNotes": ["还没有本地笔记", "No local notes yet"],
+  "section.sort": ["排序", "Sort"],
+  "settings.privacyNote": [
+    "所有设置仅保存在本机浏览器配置中，扩展不会向任何第三方服务器发送数据。",
+    "All settings stay in this browser profile; the extension never sends data to a third-party server.",
+  ],
+};
+
+const PLACEHOLDER = /\{([a-zA-Z0-9_]+)\}/g;
+
+export function t(key: string, lang: Language, vars?: Record<string, string | number>): string {
+  const entry = DICT[key];
+  const template = entry ? (lang === "en" ? entry[1] : entry[0]) : key;
+  return vars ? render(template, vars) : template;
+}
+
+function render(template: string, vars: Record<string, string | number>): string {
+  return template.replace(PLACEHOLDER, (match, name: string) =>
+    name in vars ? String(vars[name]) : match,
+  );
+}
+
+export function hasKey(key: string): boolean {
+  return key in DICT;
+}
+
+export const languages: Language[] = ["zh", "en"];
